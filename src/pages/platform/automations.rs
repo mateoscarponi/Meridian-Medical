@@ -193,7 +193,10 @@ pub fn AutomationsPage() -> impl IntoView {
                                 >
                                     <div class="flex items-start justify-between gap-3">
                                         <div>
-                                            <div class="text-[14px] font-semibold text-ink">{x.name}</div>
+                                            // the card reacts to a click; this button gives the same action to the keyboard (WCAG 2.1.1)
+                                            <button type="button" class="text-left text-[14px] font-semibold text-ink" aria-pressed=move || (sel.get() == x.id).to_string()>
+                                                {x.name}
+                                            </button>
                                             <div class="mt-0.5 text-[12px] text-muted">{x.desc}</div>
                                         </div>
                                         <button

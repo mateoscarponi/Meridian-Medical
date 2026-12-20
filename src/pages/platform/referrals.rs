@@ -126,7 +126,7 @@ pub fn ReferralsPage() -> impl IntoView {
                 </Button>
             </div>
 
-            <div class="scroll-thin -mx-4 overflow-x-auto px-4 pb-2 sm:-mx-8 sm:px-8">
+            <div class="scroll-thin -mx-4 overflow-x-auto px-4 pb-2 sm:-mx-8 sm:px-8" role="region" tabindex="0" aria-label="Referral pipeline">
                 <div class="grid min-w-[1100px] grid-cols-5 gap-4">
                     {STAGES
                         .iter()
@@ -151,7 +151,7 @@ pub fn ReferralsPage() -> impl IntoView {
                                                 </div>
                                                 <div class="mt-1 text-[13.5px] font-semibold text-ink">{r.patient}</div>
                                                 <div class="text-[12px] text-muted">{r.reason}</div>
-                                                <div class="mt-1 truncate text-[11px] text-faint">"from " {r.from}</div>
+                                                <div class="mt-1 break-words text-[11px] text-faint">"from " {r.from}</div>
                                                 {r.auto.map(|a| view! { <div class="mt-2 rounded-md bg-sage-soft px-2 py-1 text-[11px] text-sage">"✓ " {a}</div> })}
                                                 <div class="mt-2.5 flex items-center justify-between">
                                                     {if r.days >= 3 && si != LAST {

@@ -72,7 +72,7 @@ fn NavList(#[prop(optional)] on_navigate: Option<Callback<()>>) -> impl IntoView
                 .map(|(label, items)| {
                     view! {
                         <div>
-                            <div class="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/35">{*label}</div>
+                            <div class="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/60">{*label}</div>
                             <ul class="mt-2 space-y-0.5">
                                 {items
                                     .iter()
@@ -124,11 +124,48 @@ pub fn PlatformShell() -> impl IntoView {
     let manual_lock = RwSignal::new(false);
     let idle = use_idle(15 * 60 * 1000);
     let locked = move || idle.get() || manual_lock.get();
+    // Focus management (WCAG 2.4.3): a dialog takes the focus when it opens, keeps Tab inside it, and gives the
+    // focus back to the button that opened it when it closes.
+    let nav_btn = NodeRef::<leptos::html::Button>::new();
+    let nav_close = NodeRef::<leptos::html::Button>::new();
+    let nav_panel = NodeRef::<leptos::html::Div>::new();
+    let lock_btn = NodeRef::<leptos::html::Button>::new();
+    let unlock_btn = NodeRef::<leptos::html::Button>::new();
+    let lock_panel = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        if let Some(b) = nav_close.get() {
+            let _ = b.focus();
+        }
+    });
+    Effect::new(move |_| {
+        if let Some(b) = unlock_btn.get() {
+            let _ = b.focus();
+        }
+    });
+    let close_nav = move || {
+        open.set(false);
+        if let Some(b) = nav_btn.get_untracked() {
+            let _ = b.focus();
+        }
+    };
+    let on_nav_key = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.key() == "Escape" {
+            close_nav();
+        } else if let Some(p) = nav_panel.get_untracked() {
+            super::browser::trap_tab(&p, &ev);
+        }
+    };
+    let on_lock_key = move |ev: leptos::ev::KeyboardEvent| {
+        if let Some(p) = lock_panel.get_untracked() {
+            super::browser::trap_tab(&p, &ev);
+        }
+    };
     view! {
+        <super::ui::SkipLink/>
         <div class="min-h-screen bg-cream">
             <Show when=locked>
-                <div class="fixed inset-0 z-[100] grid place-items-center bg-ink/75 p-4 backdrop-blur-xl" role="dialog" aria-modal="true" aria-label="Session locked">
-                    <div class="animate-fade-up w-full max-w-sm rounded-3xl bg-white p-7 text-center shadow-[var(--shadow-lift)]">
+                <div class="fixed inset-0 z-[100] grid place-items-center bg-ink/75 p-4 backdrop-blur-xl" role="dialog" aria-modal="true" aria-label="Session locked" on:keydown=on_lock_key>
+                    <div node_ref=lock_panel class="animate-fade-up w-full max-w-sm rounded-3xl bg-white p-7 text-center shadow-[var(--shadow-lift)]">
                         <div class="mx-auto grid size-12 place-items-center rounded-full bg-navy text-white">
                             <Icon name="Lock" class="size-5"/>
                         </div>
@@ -138,9 +175,13 @@ pub fn PlatformShell() -> impl IntoView {
                             " to protect patient information on unattended screens."
                         </p>
                         <button
+                            node_ref=unlock_btn
                             on:click=move |_| {
                                 idle.set(false);
                                 manual_lock.set(false);
+                                if let Some(b) = lock_btn.get_untracked() {
+                                    let _ = b.focus();
+                                }
                             }
                             class="mt-5 w-full rounded-xl bg-navy px-4 py-2.5 text-[14px] font-semibold text-white transition hover:bg-ocean"
                         >
@@ -155,7 +196,7 @@ pub fn PlatformShell() -> impl IntoView {
                     <BrandMark uid="side" light=true class="size-9"/>
                     <span class="leading-tight">
                         <span class="block font-display text-[15px] font-semibold text-white">"Meridian Orthopedics"</span>
-                        <span class="block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">"Care Operations"</span>
+                        <span class="block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60">"Care Operations"</span>
                     </span>
                 </a>
                 <div class="mt-8 flex-1">
@@ -175,12 +216,19 @@ pub fn PlatformShell() -> impl IntoView {
             </aside>
 
             <Show when=move || open.get()>
-                <div class="fixed inset-0 z-50 lg:hidden">
+                <div class="fixed inset-0 z-50 lg:hidden" on:keydown=on_nav_key>
                     <div class="absolute inset-0 bg-ink/50 backdrop-blur-sm" on:click=move |_| open.set(false)></div>
-                    <div class="scroll-thin absolute inset-y-0 left-0 w-72 overflow-y-auto bg-ink px-3 py-5">
+                    <div
+                        node_ref=nav_panel
+                        id="platform-nav"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Platform navigation"
+                        class="scroll-thin absolute inset-y-0 left-0 w-72 overflow-y-auto bg-ink px-3 py-5"
+                    >
                         <div class="mb-6 flex items-center justify-between px-3">
                             <span class="font-display text-[15px] font-semibold text-white">"Meridian Orthopedics"</span>
-                            <button on:click=move |_| open.set(false) class="text-white/70" aria-label="Close navigation">
+                            <button node_ref=nav_close on:click=move |_| close_nav() class="text-white/70" aria-label="Close navigation">
                                 <Icon name="X" class="size-5"/>
                             </button>
                         </div>
@@ -193,7 +241,14 @@ pub fn PlatformShell() -> impl IntoView {
                 <header class="sticky top-0 z-30 border-b border-line bg-cream/85 backdrop-blur-xl">
                     <div class="flex items-center justify-between gap-4 px-4 py-3 sm:px-8">
                         <div class="flex items-center gap-3">
-                            <button on:click=move |_| open.set(true) class="rounded-lg p-1.5 text-ink lg:hidden" aria-label="Open navigation">
+                            <button
+                                node_ref=nav_btn
+                                on:click=move |_| open.set(true)
+                                class="rounded-lg p-1.5 text-ink lg:hidden"
+                                aria-label="Open navigation"
+                                aria-controls="platform-nav"
+                                aria-expanded=move || open.get().to_string()
+                            >
                                 <Icon name="Menu" class="size-5"/>
                             </button>
                             <a href="/" class="hidden items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink sm:inline-flex">
@@ -215,6 +270,7 @@ pub fn PlatformShell() -> impl IntoView {
                                 " HIPAA safeguards on · auto-lock 15 min"
                             </a>
                             <button
+                                node_ref=lock_btn
                                 on:click=move |_| manual_lock.set(true)
                                 class="grid size-8 place-items-center rounded-full text-muted ring-1 ring-line-2 transition hover:bg-sand hover:text-ink"
                                 aria-label="Lock screen"
@@ -233,7 +289,7 @@ pub fn PlatformShell() -> impl IntoView {
                         </div>
                     </div>
                 </header>
-                <main class="px-4 py-8 sm:px-8">
+                <main id="main" tabindex="-1" class="px-4 py-8 outline-none sm:px-8">
                     <Outlet/>
                 </main>
             </div>

@@ -26,6 +26,21 @@ pub fn on_window(event: &'static str, f: impl Fn() + 'static) -> impl FnOnce() {
     }
 }
 
+/// Calls `f` when Escape is pressed anywhere in the page; returns a guard closure that removes the listener.
+/// Used to dismiss hover tooltips (WCAG 1.4.13).
+pub fn on_escape(f: impl Fn() + 'static) -> impl FnOnce() {
+    let cb = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
+        if e.key() == "Escape" {
+            f();
+        }
+    });
+    let _ = window().add_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
+    move || {
+        let _ = window().remove_event_listener_with_callback("keydown", cb.as_ref().unchecked_ref());
+        drop(cb);
+    }
+}
+
 /// Observes `el`; calls `f(is_intersecting)` on every change. Returns the observer (disconnect to stop).
 pub fn observe(el: &web_sys::Element, threshold: f64, root_margin: &str, f: impl Fn(bool, &web_sys::IntersectionObserver) + 'static) -> web_sys::IntersectionObserver {
     let cb = Closure::<dyn Fn(js_sys::Array, web_sys::IntersectionObserver)>::new(move |entries: js_sys::Array, io: web_sys::IntersectionObserver| {
@@ -90,6 +105,30 @@ pub fn use_idle(ms: i32) -> RwSignal<bool> {
         });
     });
     idle
+}
+
+/// What can take the focus with Tab inside a dialog.
+const FOCUSABLE: &str = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/// Keeps Tab inside `container`, a modal dialog (WCAG 2.4.3): from its last control back to the first, and the
+/// other way round with Shift+Tab. Call it from the dialog's `keydown` handler.
+pub fn trap_tab(container: &web_sys::Element, ev: &web_sys::KeyboardEvent) {
+    if ev.key() != "Tab" {
+        return;
+    }
+    let Ok(list) = container.query_selector_all(FOCUSABLE) else { return };
+    let items: Vec<web_sys::HtmlElement> = (0..list.length()).filter_map(|i| list.item(i)).filter_map(|n| n.dyn_into::<web_sys::HtmlElement>().ok()).collect();
+    let (Some(first), Some(last)) = (items.first(), items.last()) else { return };
+    let active = window().document().and_then(|d| d.active_element());
+    let is = |e: &web_sys::HtmlElement| active.as_ref().is_some_and(|a| a == e.unchecked_ref::<web_sys::Element>());
+    let inside = active.as_ref().is_some_and(|a| container.contains(Some(a.unchecked_ref::<web_sys::Node>())));
+    if ev.shift_key() && (is(first) || !inside) {
+        ev.prevent_default();
+        let _ = last.focus();
+    } else if !ev.shift_key() && (is(last) || !inside) {
+        ev.prevent_default();
+        let _ = first.focus();
+    }
 }
 
 /// `on_cleanup` for browser-only (non-`Send`) resources such as JS closures and timers.

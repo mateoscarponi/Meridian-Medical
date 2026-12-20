@@ -258,7 +258,7 @@ pub fn AgentPage() -> impl IntoView {
                         icon=|| view! { <Icon name="Bot" class="size-4"/> }
                         right=|| view! { <Badge tone=Tone::Sage><Icon name="Lock" class="size-3"/> " Verified session"</Badge> }
                     />
-                    <div node_ref=chat class="scroll-thin flex-1 space-y-3 overflow-y-auto bg-cream/50 p-5">
+                    <div node_ref=chat class="scroll-thin flex-1 space-y-3 overflow-y-auto bg-cream/50 p-5" role="region" tabindex="0" aria-label="Conversation" aria-live="polite">
                         <Show when=move || shown.get() == 0>
                             <div class="grid h-full place-items-center text-[13px] text-muted">"Press “Play conversation” or step through it."</div>
                         </Show>
@@ -308,9 +308,9 @@ pub fn AgentPage() -> impl IntoView {
                         subtitle="Every tool call, its arguments and the live result"
                         icon=|| view! { <Icon name="Wrench" class="size-4"/> }
                     />
-                    <div class="scroll-thin flex-1 space-y-3 overflow-y-auto bg-ink p-4 font-mono text-[11.5px] leading-relaxed text-[#cfe1ee]">
+                    <div role="region" tabindex="0" aria-label="Agent trace" class="scroll-thin flex-1 space-y-3 overflow-y-auto bg-ink p-4 font-mono text-[11.5px] leading-relaxed text-[#cfe1ee]">
                         <Show when=move || !visible().iter().any(|(_, s)| matches!(s, Step::Tool { .. }))>
-                            <div class="text-white/40">"// tool calls will appear here"</div>
+                            <div class="text-white/60">"// tool calls will appear here"</div>
                         </Show>
                         <For each=tool_items key=|(i, _)| *i let:item>
                             {
@@ -319,7 +319,7 @@ pub fn AgentPage() -> impl IntoView {
                                 view! {
                                     <div class="animate-fade-up rounded-lg border border-white/10 bg-white/[0.03] p-3">
                                         <div class="text-[#e6c88a]">"→ " {name} "(" {serde_json::to_string(&args).unwrap_or_default()} ")"</div>
-                                        {fetch_url.map(|u| view! { <div class="mt-1 text-white/40">"GET " {u}</div> })}
+                                        {fetch_url.map(|u| view! { <div class="mt-1 text-white/60">"GET " {u}</div> })}
                                         <pre class="mt-2 whitespace-pre-wrap text-[#9fd8b8]">
                                             "← "
                                             {move || results.with(|r| r.get(&i).map(pretty_json).unwrap_or_else(|| "undefined".into()))}

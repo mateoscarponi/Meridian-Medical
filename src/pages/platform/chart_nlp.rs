@@ -158,6 +158,7 @@ pub fn ChartNlpPage() -> impl IntoView {
                 <Card>
                     <CardHeader title="Clinical note" subtitle="Type or paste any spine / orthopedic note" icon=|| view! { <Icon name="ScanText" class="size-4"/> }/>
                     <textarea
+                        aria-label="Clinical note"
                         prop:value=move || text.get()
                         on:input=move |ev| text.set(event_target_value(&ev))
                         class="scroll-thin h-44 w-full resize-y border-b border-line bg-cream/40 p-5 text-[14px] leading-relaxed text-ink outline-none"
@@ -227,7 +228,7 @@ pub fn ChartNlpPage() -> impl IntoView {
                                                 " documented"
                                                 {if modalities.is_empty() { String::new() } else { format!(" · {}", modalities.join(", ")) }}
                                                 <div class="mt-1">
-                                                    <Badge tone={if weeks >= 6.0 { Tone::Sage } else { Tone::Warn }}>
+                                                    <Badge tone={if weeks >= 6.0 { Tone::Sage } else { Tone::Warn }} class="!whitespace-normal">
                                                         {if weeks >= 6.0 { "Meets typical 6-week payer threshold" } else { "Below typical 6-week threshold" }}
                                                     </Badge>
                                                 </div>

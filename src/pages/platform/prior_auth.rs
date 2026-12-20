@@ -171,7 +171,7 @@ pub fn PriorAuthPage() -> impl IntoView {
                                             <div class="mt-1 text-[14px] font-semibold text-ink">{a.patient}</div>
                                             <div class="text-[12px] text-muted">"CPT " {a.cpt} " · " {a.payer}</div>
                                             <div class="mt-2 flex items-center gap-2">
-                                                <Progress value=after_fix tone={if has_blocking { ProgressTone::Warn } else { ProgressTone::Sage }}/>
+                                                <Progress value=after_fix tone={if has_blocking { ProgressTone::Warn } else { ProgressTone::Sage }} label=format!("{}: criteria met", a.patient)/>
                                                 <span class="text-[11px] font-semibold tabular-nums text-muted">{num(after_fix)} "%"</span>
                                             </div>
                                         </button>
@@ -420,7 +420,7 @@ pub fn PriorAuthPage() -> impl IntoView {
                                                         }
                                                     }
                                                 />
-                                                <textarea class="scroll-thin h-80 w-full resize-none bg-cream/50 p-5 font-mono text-[12px] leading-relaxed text-ink outline-none">
+                                                <textarea aria-label="Letter of medical necessity" class="scroll-thin h-80 w-full resize-none bg-cream/50 p-5 font-mono text-[12px] leading-relaxed text-ink outline-none">
                                                     {letter}
                                                 </textarea>
                                             </Card>

@@ -1,0 +1,13 @@
+{
+  "name": "meridian-check-a11y",
+  "private": true,
+  "type": "module",
+  "description": "Accessibility check of the running site (WCAG 2.1 A and AA). Dev-only: not part of the Rust build or the Vercel deploy.",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.0"
+  }
+}

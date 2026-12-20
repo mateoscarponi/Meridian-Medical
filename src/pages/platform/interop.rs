@@ -136,6 +136,7 @@ pub fn InteropPage() -> impl IntoView {
                         icon=|| view! { <Icon name="Terminal" class="size-4"/> }
                     />
                     <textarea
+                        aria-label="Raw HL7 v2 message"
                         prop:value=move || text.get()
                         on:input=move |ev| {
                             text.set(event_target_value(&ev));
@@ -172,7 +173,7 @@ pub fn InteropPage() -> impl IntoView {
 
                 <Card class="flex flex-col">
                     <CardHeader title="2 · Parsed segments" subtitle="Click a segment to see named fields" icon=|| view! { <Icon name="Network" class="size-4"/> }/>
-                    <div class="scroll-thin max-h-[440px] flex-1 overflow-y-auto">
+                    <div class="scroll-thin max-h-[440px] flex-1 overflow-y-auto" role="region" tabindex="0" aria-label="Parsed segments">
                         {move || {
                             parsed
                                 .get()
@@ -308,7 +309,7 @@ pub fn InteropPage() -> impl IntoView {
             <div class="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
                 <Card class="overflow-hidden">
                     <CardHeader title="EMR / EHR connectors" subtitle="How each system connects to the platform"/>
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" role="region" tabindex="0" aria-label="EMR / EHR connectors">
                         <table class="w-full min-w-[560px] text-[13px]">
                             <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                                 <tr>

@@ -165,11 +165,11 @@ pub fn WcNoFaultPage() -> impl IntoView {
                                                 {if wc { view! { <Icon name="Briefcase" class="size-4"/> } } else { view! { <Icon name="Car" class="size-4"/> } }}
                                             </div>
                                             <div class="min-w-0">
-                                                <h3 class="text-[15px] font-semibold text-ink">
+                                                <h2 class="text-[15px] font-semibold text-ink">
                                                     <span class="flex items-center gap-2">
                                                         {c.patient} " " <span class="font-mono text-[11px] font-normal text-faint">{c.id}</span>
                                                     </span>
-                                                </h3>
+                                                </h2>
                                                 <p class="mt-0.5 text-[13px] text-muted">{c.carrier} " · " {c.claim}</p>
                                             </div>
                                         </div>

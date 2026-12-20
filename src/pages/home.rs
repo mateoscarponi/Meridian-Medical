@@ -62,7 +62,7 @@ const PRIVACY_POINTS: [(&str, &str); 4] = [
 pub fn HomePage() -> impl IntoView {
     view! {
         <SiteHeader/>
-        <main>
+        <main id="main" tabindex="-1" class="outline-none">
             // HERO
             <section class="relative overflow-hidden">
                 <div class="grain pointer-events-none absolute inset-0"></div>
@@ -181,7 +181,7 @@ pub fn HomePage() -> impl IntoView {
                                 .map(|(i, c)| {
                                     view! {
                                         <Reveal delay=(i as u32) * 90 class="rounded-2xl border border-line bg-white p-6 shadow-[var(--shadow-soft)]">
-                                            <div class="font-display text-3xl font-semibold text-sky">{c.step}</div>
+                                            <div class="font-display text-3xl font-semibold text-ocean-2/80">{c.step}</div>
                                             <h3 class="mt-3 text-[16px] font-semibold text-ink">{c.title}</h3>
                                             <p class="mt-1.5 text-[14px] leading-relaxed text-muted">{c.text}</p>
                                         </Reveal>
@@ -461,7 +461,7 @@ pub fn HomePage() -> impl IntoView {
                             })
                             .collect_view()}
                     </div>
-                    <p class="mt-8 flex items-center gap-2 text-[12px] text-white/45">
+                    <p class="mt-8 flex items-center gap-2 text-[12px] text-white/60">
                         <Icon name="HeartPulse" class="size-3.5"/>
                         " HIPAA-minded by design: synthetic data only in this demo, PHI redaction, audit logging and role-based access."
                     </p>

@@ -183,14 +183,14 @@ pub fn SchedulingPage() -> impl IntoView {
                                         >
                                             <span class="font-mono text-[12px] text-muted">{a.time}</span>
                                             <span class="min-w-0">
-                                                <span class="block truncate text-[13.5px] font-semibold text-ink">
+                                                <span class="block break-words text-[13.5px] font-semibold text-ink">
                                                     {a.patient}
                                                     " "
                                                     <Show when=move || acted.with(|x| x.contains(&i))>
                                                         <Icon name="CheckCircle2" class="ml-1 inline size-3.5 text-sage"/>
                                                     </Show>
                                                 </span>
-                                                <span class="block truncate text-[12px] text-muted">{a.visit} " · " {a.provider} " · " {a.location}</span>
+                                                <span class="block break-words text-[12px] text-muted">{a.visit} " · " {a.provider} " · " {a.location}</span>
                                             </span>
                                             <span class="hidden items-center gap-2 sm:flex">
                                                 <span class="h-1.5 flex-1 rounded-full bg-sand">
@@ -229,7 +229,7 @@ pub fn SchedulingPage() -> impl IntoView {
                                             let w = (c.value.abs() * 60.0).min(100.0);
                                             view! {
                                                 <div class="grid grid-cols-[150px_1fr] items-center gap-3 text-[12px]">
-                                                    <span class="truncate text-ink">{c.label}</span>
+                                                    <span class="min-w-0 break-words text-ink">{c.label}</span>
                                                     <div class="relative h-4">
                                                         <div class="absolute inset-y-0 left-1/2 w-px bg-line-2"></div>
                                                         <div

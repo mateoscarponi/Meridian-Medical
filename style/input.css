@@ -16,10 +16,10 @@
   --color-ocean-2: #2b74b0;
   --color-sky: #dceaf4;
   --color-sky-2: #eef5fa;
-  --color-sage: #2e8a62;
+  --color-sage: #287855;
   --color-sage-2: #3f9b73;
   --color-sage-soft: #e3f1e8;
-  --color-gold: #b07a1f;
+  --color-gold: #835b17;
   --color-gold-2: #c9a24f;
   --color-gold-soft: #f6eedc;
   --color-cream: #faf7f2;
@@ -28,15 +28,15 @@
   --color-line-2: #d9d0c1;
   --color-text: #1c2733;
   --color-muted: #5b6875;
-  --color-faint: #8a95a0;
+  --color-faint: #636b73;
   --color-taupe: #7a6650;
   --color-espresso: #231b16;
   --color-espresso-2: #2e241d;
-  --color-danger: #b4483c;
+  --color-danger: #b0463b;
   --color-danger-soft: #f8e6e2;
-  --color-warn: #b87314;
+  --color-warn: #995f11;
   --color-warn-soft: #fbf0dc;
-  --color-good: #2e8a62;
+  --color-good: #287855;
 
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
@@ -47,7 +47,7 @@
 
   --animate-fade-up: fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-scan: scan 1.6s ease-in-out infinite;
-  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out 2; /* stops within 5 s (WCAG 2.2.2) */
 
   @keyframes fade-up {
     from { opacity: 0; transform: translateY(14px); }
@@ -103,6 +103,18 @@ body {
   .reveal { opacity: 1; transform: none; transition: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* The focus is always visible (WCAG 2.4.7), also on fields styled with outline-none.
+   Unlayered, so it wins over the Tailwind utilities. */
+:focus-visible { outline: 2px solid var(--color-ocean-2); outline-offset: 2px; }
+textarea:focus-visible, input:focus-visible, select:focus-visible, [tabindex="0"]:focus-visible { outline-offset: -2px; }
+.bg-ink :focus-visible, .bg-navy :focus-visible, .bg-ink:focus-visible { outline-color: var(--color-gold-2); }
+/* the target of "Skip to content" takes the focus without a ring */
+[tabindex="-1"]:focus-visible { outline: none; }
+
+/* Reflow at 320 px (WCAG 1.4.10): a grid cell may shrink below its widest line, so a long code line or table
+   scrolls inside its own box instead of making the whole page scroll sideways. */
+.grid > * { min-width: 0; overflow-wrap: break-word; }
 
 /* Thin, quiet scrollbars inside app panels */
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--color-line-2) transparent; }

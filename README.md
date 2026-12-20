@@ -4,7 +4,7 @@
 
 ![Walkthrough: the practice website with its rotating 3D spine, its privacy-first appointment request and the secure patient portal, then the Care Operations Platform: the command center, the Prior Auth Copilot drafting and submitting a request, Document AI processing incoming faxes, the claim scrubber fixing errors, the AI front-desk agent booking a patient in Spanish, an HL7 message converted to FHIR, the impact calculator, and the live HIPAA scan](docs/meridian-demo-v3.gif)
 
-**[Live demo](https://meridianmedical.vercel.app)** · [Migrated to Rust](#migrated-from-typescript-and-python-to-rust) · [Guided tour](#take-the-5-minute-tour) · [What success looks like](#what-success-looks-like) · [Run it locally](#run-it-locally)
+**[Live demo](https://meridianmedical.vercel.app)** · [Migrated to Rust](#migrated-from-typescript-and-python-to-rust) · [Guided tour](#take-the-5-minute-tour) · [What success looks like](#what-success-looks-like) · [Accessibility](ACCESSIBILITY.md) · [Run it locally](#run-it-locally)
 
 > **Concept demo.** Meridian Orthopedics & Spine Care is not a real practice. Provider names and phone numbers are fictional, and every patient, claim and document in the platform is synthetic. No real patient data is used anywhere in this project.
 
@@ -72,7 +72,7 @@ The quickest way to see the project is the [live demo](https://meridianmedical.v
 ### The practice website
 
 - Specialties, conditions treated, care philosophy, team, four locations, and a visit checklist with accepted insurance.
-- A **rotating anatomical 3D spine** (C1 to the coccyx, with the discs), rendered with WebGL2 directly from Rust: geometry baked offline by `tools/spine-bake` (a Rust tool) with ambient occlusion and curvature per vertex, compressed with the meshoptimizer codec and decoded in WASM, physically based shading, one draw call per frame. Touch screens load a lighter mesh. It pauses when off screen and respects reduced-motion settings.
+- A **rotating anatomical 3D spine** (C1 to the coccyx, with the discs), rendered with WebGL2 directly from Rust: geometry baked offline by `tools/spine-bake` (a Rust tool) with ambient occlusion and curvature per vertex, compressed with the meshoptimizer codec and decoded in WASM, physically based shading, one draw call per frame. Touch screens load a lighter mesh. It pauses when off screen, has a pause button, and starts paused with reduced-motion settings.
 - **Smart appointment request:** four quick questions route the patient to the right specialty, provider and location, and list what to bring for their type of coverage. Emergency symptoms stop the flow and direct the patient to emergency care.
 - **Secure patient portal:** the only place personal details are entered. It is separated from the marketing site, never cached, and clears itself after 15 minutes of inactivity.
 - **Privacy & HIPAA page** in plain language, with a Notice of Privacy Practices summary and patient rights.
@@ -127,6 +127,10 @@ Even as a demo, the project follows the practices a real medical website and pla
 - **Accountability.** Server routes write audit events that record who did what and when, never the patient data itself. The platform locks automatically after 15 minutes of inactivity.
 - **Verifiable.** The HIPAA & Security page runs a live scan of the deployment in your browser and shows the result.
 
+## Accessibility
+
+The website and the platform meet **WCAG 2.1 levels A and AA in their own code**, on every page, with no overlay or widget. An automated check (`scripts/check-a11y`) opens all 22 pages in Chrome on a desktop and a phone and runs axe-core, a 320 px reflow test and keyboard tests of the menus, dialogs, skip link and 3D spine: **0 errors** (from 21 of 22 pages with errors before the fixes). What was fixed, what was checked by hand and what still needs a person with a screen reader is in **[ACCESSIBILITY.md](ACCESSIBILITY.md)**. It is not a certification.
+
 ## Run it locally
 
 Requirements: [Rust](https://rustup.rs) (stable), the WebAssembly target and `wasm-bindgen-cli` (its version must match the `wasm-bindgen` crate in `Cargo.lock`):
@@ -163,6 +167,13 @@ This writes the learned weights to `data/no-show-weights.json`, which is embedde
 cargo test
 node scripts/parity-ts.mjs <path-to-typescript-version>   # runs the original TypeScript logic
 cargo test --test parity && python scripts/compare-parity.py
+```
+
+**Accessibility check** (needs Node and Chrome or Edge; see [ACCESSIBILITY.md](ACCESSIBILITY.md)):
+
+```bash
+cd scripts/check-a11y && npm install && cd ../..   # once
+node scripts/check-a11y/check.mjs                  # starts the release server if it is not running
 ```
 
 **Styles.** `public/main.css` is generated from the Tailwind classes in the Rust sources with `node scripts/build-css.mjs <path-to-node_modules-with-tailwind>`; it only needs regenerating after changing classes.
@@ -202,7 +213,8 @@ src/domain/        HL7 parser and FHIR mapping, clinical NLP, PHI redaction, cla
 src/server/        API routes, security headers, audit logging
 src/bin/           No-show model training
 public/            Stylesheet, fonts, icon and the prebuilt WebAssembly bundle
-tests/, scripts/   Parity checks against the original version, build and style scripts
+tests/, scripts/   Parity checks against the original version, build and style scripts,
+                   and the accessibility check (scripts/check-a11y)
 ```
 
 ## Limitations

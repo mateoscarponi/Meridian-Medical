@@ -15,6 +15,16 @@ const NAV: [(&str, &str); 5] = [
 #[component]
 pub fn SiteHeader() -> impl IntoView {
     let open = RwSignal::new(false);
+    let menu_btn = NodeRef::<leptos::html::Button>::new();
+    // Escape closes the phone menu and gives the focus back to its button (WCAG 2.1.2, 2.4.3)
+    let on_key = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.key() == "Escape" && open.get_untracked() {
+            open.set(false);
+            if let Some(b) = menu_btn.get_untracked() {
+                let _ = b.focus();
+            }
+        }
+    };
     let scrolled = RwSignal::new(false);
     Effect::new(move |_| {
         let on = move || scrolled.set(super::browser::window().scroll_y().unwrap_or(0.0) > 8.0);
@@ -24,7 +34,8 @@ pub fn SiteHeader() -> impl IntoView {
     });
 
     view! {
-        <header class="sticky top-0 z-50">
+        <super::ui::SkipLink/>
+        <header class="sticky top-0 z-50" on:keydown=on_key>
             <div class="bg-ink text-[12px] text-white/75">
                 <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2 sm:px-6">
                     <div class="flex items-center gap-2.5">
@@ -86,7 +97,9 @@ pub fn SiteHeader() -> impl IntoView {
                         </a>
                     </div>
                     <button
+                        node_ref=menu_btn
                         class="rounded-lg p-2 text-ink xl:hidden"
+                        aria-controls="site-menu"
                         on:click=move |_| open.update(|v| *v = !*v)
                         aria-label=move || if open.get() { "Close menu" } else { "Open menu" }
                         aria-expanded=move || open.get().to_string()
@@ -95,7 +108,7 @@ pub fn SiteHeader() -> impl IntoView {
                     </button>
                 </div>
                 <Show when=move || open.get()>
-                    <div class="border-t border-line bg-cream px-4 pb-5 pt-2 xl:hidden">
+                    <nav id="site-menu" aria-label="Menu" class="border-t border-line bg-cream px-4 pb-5 pt-2 xl:hidden">
                         {NAV
                             .iter()
                             .map(|(href, label)| {
@@ -120,7 +133,7 @@ pub fn SiteHeader() -> impl IntoView {
                         >
                             "Request appointment"
                         </a>
-                    </div>
+                    </nav>
                 </Show>
             </div>
         </header>

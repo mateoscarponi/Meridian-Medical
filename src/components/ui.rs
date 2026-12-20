@@ -62,7 +62,7 @@ pub fn CardHeader(
             <div class="flex min-w-0 items-start gap-3">
                 {icon.map(|i| view! { <div class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-sky-2 text-ocean">{i.run()}</div> })}
                 <div class="min-w-0">
-                    <h3 class="text-[15px] font-semibold text-ink">{move || title.get()}</h3>
+                    <h2 class="text-[15px] font-semibold text-ink">{move || title.get()}</h2>
                     {subtitle.map(|s| view! { <p class="mt-0.5 text-[13px] text-muted">{move || s.get()}</p> })}
                 </div>
             </div>
@@ -190,7 +190,14 @@ pub enum ProgressTone {
 }
 
 #[component]
-pub fn Progress(#[prop(into)] value: Signal<f64>, #[prop(into, optional)] tone: Signal<ProgressTone>, #[prop(optional, into)] class: String) -> impl IntoView {
+pub fn Progress(
+    #[prop(into)] value: Signal<f64>,
+    #[prop(into, optional)] tone: Signal<ProgressTone>,
+    #[prop(optional, into)] class: String,
+    /// Accessible name of the bar (WCAG 4.1.2): what it measures.
+    #[prop(into)]
+    label: String,
+) -> impl IntoView {
     let color = move || match tone.get() {
         ProgressTone::Ocean => "bg-ocean",
         ProgressTone::Sage => "bg-sage",
@@ -202,6 +209,7 @@ pub fn Progress(#[prop(into)] value: Signal<f64>, #[prop(into, optional)] tone: 
         <div
             class=cx(&["h-1.5 w-full overflow-hidden rounded-full bg-sand", &class])
             role="progressbar"
+            aria-label=label
             aria-valuenow=move || crate::domain::util::js_round(value.get()).to_string()
             aria-valuemin="0"
             aria-valuemax="100"
@@ -211,6 +219,30 @@ pub fn Progress(#[prop(into)] value: Signal<f64>, #[prop(into, optional)] tone: 
                 style:width=move || format!("{}%", crate::domain::util::num(value.get().clamp(0.0, 100.0)))
             ></div>
         </div>
+    }
+}
+
+/// First stop of Tab on every page: jumps over the header and the navigation (WCAG 2.4.1).
+/// The page's `<main>` has `id="main"` and `tabindex="-1"`.
+#[component]
+pub fn SkipLink() -> impl IntoView {
+    view! {
+        <a
+            href="#main"
+            // the router handles in-page links without moving the focus, so do it here
+            on:click=move |ev| {
+                if let Some(main) = super::browser::window().document().and_then(|d| d.get_element_by_id("main")) {
+                    ev.prevent_default();
+                    if let Ok(main) = wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(main) {
+                        let _ = main.focus();
+                        main.scroll_into_view();
+                    }
+                }
+            }
+            class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[200] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-[14px] focus:font-semibold focus:text-ink focus:shadow-lg"
+        >
+            "Skip to content"
+        </a>
     }
 }
 
@@ -226,7 +258,9 @@ pub fn CodeBlock(#[prop(into)] value: Signal<String>, #[prop(optional, into)] cl
             "scroll-thin overflow-auto rounded-xl bg-ink p-4 font-mono text-[12px] leading-relaxed text-[#cfe1ee]",
             max_h.unwrap_or("max-h-96"),
             &class,
-        ])>
+        ])
+        // a box that scrolls must be reachable with the keyboard (WCAG 2.1.1)
+        tabindex="0">
             <code>{move || value.get()}</code>
         </pre>
     }

@@ -348,6 +348,7 @@ pub fn PipelinePage() -> impl IntoView {
                                     view! {
                                         <div class="font-semibold text-ink">{*label}</div>
                                         <input
+                                            aria-label=format!("{label}, EMR (eClinicalWorks)")
                                             value=move || a.with(|r| r[k].clone())
                                             prop:value=move || a.with(|r| r[k].clone())
                                             on:input=move |ev| {
@@ -357,6 +358,7 @@ pub fn PipelinePage() -> impl IntoView {
                                             class=input_cls
                                         />
                                         <input
+                                            aria-label=format!("{label}, referral fax (OCR)")
                                             value=move || b.with(|r| r[k].clone())
                                             prop:value=move || b.with(|r| r[k].clone())
                                             on:input=move |ev| {
@@ -428,7 +430,7 @@ pub fn PipelinePage() -> impl IntoView {
             <div class="mt-6 grid gap-6 xl:grid-cols-2">
                 <Card class="overflow-hidden">
                     <CardHeader title="Terminology normalization" subtitle="Local codes and free text → standard code systems"/>
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Terminology normalization">
                         <table class="w-full min-w-[520px] text-[12.5px]">
                             <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                                 <tr>

@@ -588,12 +588,14 @@ const MODEL_LITE_URL: &str = "/spine/spine-lite.bin?v=1";
 // ---------------------------------------------------------------- component
 
 /// The rotating spine. Renders a soft placeholder until the model is loaded; pauses when off-screen
-/// and stays still when the user prefers reduced motion.
+/// and stays still when the user prefers reduced motion. A button pauses and resumes the rotation
+/// (WCAG 2.2.2), and with reduced motion it starts paused.
 #[component]
 pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
     let wrap = NodeRef::<Div>::new();
     let canvas = NodeRef::<Canvas>::new();
     let ready = RwSignal::new(false);
+    let paused = RwSignal::new(false);
 
     #[cfg(feature = "hydrate")]
     Effect::new(move |_| {
@@ -605,7 +607,9 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
         let (Some(wrap_el), Some(canvas_el)) = (wrap.get(), canvas.get()) else { return };
         let canvas_el: web_sys::HtmlCanvasElement = canvas_el;
         let Some(renderer) = gl::Renderer::new(&canvas_el) else { return };
-        let reduced = super::browser::prefers_reduced_motion();
+        if super::browser::prefers_reduced_motion() {
+            paused.set(true);
+        }
 
         struct State {
             roll: f64,
@@ -669,7 +673,7 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
         let start = {
             let (running, state, cancel, request, renderer, visible) = (running.clone(), state.clone(), cancel.clone(), request.clone(), renderer.clone(), visible.clone());
             move || {
-                if running.get() || reduced || !visible.get() || !renderer.borrow().loaded() {
+                if running.get() || paused.get_untracked() || !visible.get() || !renderer.borrow().loaded() {
                     return;
                 }
                 running.set(true);
@@ -678,6 +682,18 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
                 request();
             }
         };
+
+        // The pause button: stop the frame chain, or start it again.
+        Effect::new({
+            let (running, start) = (running.clone(), start.clone());
+            move |_| {
+                if paused.get() {
+                    running.set(false);
+                } else {
+                    start();
+                }
+            }
+        });
 
         // Load and decode the model, then show it.
         {
@@ -735,14 +751,23 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
     let _ = (&wrap, &canvas);
 
     view! {
-        <div node_ref=wrap class=class aria-label="Rotating 3D model of the human spine" role="img">
-            <div style="position:relative;width:100%;height:100%;overflow:hidden">
-                <canvas node_ref=canvas style="display:block;width:100%;height:100%"></canvas>
-                // Soft placeholder while the WebAssembly module, WebGL and the model start.
-                <Show when=move || !ready.get()>
-                    <div class="absolute inset-0 h-full w-full animate-pulse-soft rounded-3xl bg-gradient-to-r from-transparent via-sky/40 to-transparent"></div>
-                </Show>
+        <div class=class>
+            <div node_ref=wrap class="h-full w-full" aria-label="Rotating 3D model of the human spine" role="img">
+                <div style="position:relative;width:100%;height:100%;overflow:hidden">
+                    <canvas node_ref=canvas style="display:block;width:100%;height:100%"></canvas>
+                    // Soft placeholder while the WebAssembly module, WebGL and the model start.
+                    <Show when=move || !ready.get()>
+                        <div class="absolute inset-0 h-full w-full animate-pulse-soft rounded-3xl bg-gradient-to-r from-transparent via-sky/40 to-transparent"></div>
+                    </Show>
+                </div>
             </div>
+            <button
+                type="button"
+                on:click=move |_| paused.update(|p| *p = !*p)
+                class="absolute bottom-2 right-2 rounded-full bg-white/80 px-3 py-1 text-[12px] font-semibold text-ink ring-1 ring-line backdrop-blur transition hover:bg-white"
+            >
+                {move || if paused.get() { "Play rotation" } else { "Pause rotation" }}
+            </button>
         </div>
     }
 }

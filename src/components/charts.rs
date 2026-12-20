@@ -42,6 +42,10 @@ pub fn Legend(items: Vec<LegendItem>) -> impl IntoView {
 #[component]
 pub fn PairedBars(data: Vec<(&'static str, f64, f64)>, a_label: &'static str, b_label: &'static str, #[prop(optional)] unit: &'static str) -> impl IntoView {
     let hover = RwSignal::new(None::<usize>);
+    Effect::new(move |_| {
+        let off = super::browser::on_escape(move || hover.set(None));
+        super::browser::cleanup(off);
+    });
     let max = data.iter().flat_map(|d| [d.1, d.2]).fold(f64::MIN, f64::max) * 1.08;
     let op = move |i: usize| if hover.get().is_none_or(|h| h == i) { "1" } else { "0.35" };
     view! {
@@ -61,7 +65,7 @@ pub fn PairedBars(data: Vec<(&'static str, f64, f64)>, a_label: &'static str, b_
                                 on:mouseenter=move |_| hover.set(Some(i))
                                 on:mouseleave=move |_| hover.set(None)
                             >
-                                <div class="truncate text-[12px] font-medium text-ink">{label}</div>
+                                <div class="break-words text-[12px] leading-tight font-medium text-ink">{label}</div>
                                 <div class="space-y-[2px] py-1">
                                     <div class="flex items-center gap-2">
                                         <div
@@ -108,6 +112,10 @@ pub fn TrendLine(
     label: &'static str,
 ) -> impl IntoView {
     let hover = RwSignal::new(None::<usize>);
+    Effect::new(move |_| {
+        let off = super::browser::on_escape(move || hover.set(None));
+        super::browser::cleanup(off);
+    });
     let w = 560.0;
     let h = height.unwrap_or(180.0);
     let (pl, pr, pt, pb) = (34.0, 12.0, 12.0, 26.0);
@@ -139,7 +147,7 @@ pub fn TrendLine(
                         view! {
                             <g>
                                 <line x1=num(pl) x2=num(w - pr) y1=num(y(*t)) y2=num(y(*t)) stroke="#e6dfd3" stroke-width="1"></line>
-                                <text x=num(pl - 6.0) y=num(y(*t) + 3.0) text-anchor="end" font-size="10" fill="#8a95a0">{num(*t)}</text>
+                                <text x=num(pl - 6.0) y=num(y(*t) + 3.0) text-anchor="end" font-size="10" fill="#636b73">{num(*t)}</text>
                             </g>
                         }
                     })
@@ -149,7 +157,6 @@ pub fn TrendLine(
                         view! {
                             <g>
                                 <line x1=num(pl) x2=num(w - pr) y1=num(y(t)) y2=num(y(t)) stroke=C_B stroke-width="1.5" stroke-dasharray="5 4"></line>
-                                <text x=num(w - pr) y=num(y(t) - 5.0) text-anchor="end" font-size="10" fill="#5b6875">{format!("{target_label} {}{unit}", num(t))}</text>
                             </g>
                         }
                     })}
@@ -160,11 +167,20 @@ pub fn TrendLine(
                     .map(|(i, p)| {
                         let show = i % every == 0 || i == n - 1;
                         view! {
-                            <text x=num(x(i)) y=num(h - 8.0) text-anchor="middle" font-size="10" fill="#8a95a0">{if show { p.0.clone() } else { String::new() }}</text>
+                            <text x=num(x(i)) y=num(h - 8.0) text-anchor="middle" font-size="10" fill="#636b73">{if show { p.0.clone() } else { String::new() }}</text>
                         }
                     })
                     .collect_view()}
                 <circle cx=num(x(n - 1)) cy=num(y(last_y)) r="4" fill=C_A stroke="#fff" stroke-width="2"></circle>
+                // the target's label goes over the data line, with a white halo, clear of the last point
+                {target
+                    .map(|t| {
+                        view! {
+                            <text x=num(w - pr - 10.0) y=num(y(t) - 5.0) text-anchor="end" font-size="10" fill="#5b6875" stroke="#fff" stroke-width="3" paint-order="stroke">
+                                {format!("{target_label} {}{unit}", num(t))}
+                            </text>
+                        }
+                    })}
                 {move || {
                     hover
                         .get()
@@ -179,6 +195,24 @@ pub fn TrendLine(
                         })
                 }}
             </svg>
+            // the same numbers as text, for screen readers (WCAG 1.1.1); the tooltip needs a mouse
+            <div class="sr-only">
+                <table>
+                <caption>{label}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">"Period"</th>
+                        <th scope="col">"Value"</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {points
+                        .iter()
+                        .map(|(l, v)| view! { <tr><th scope="row">{l.clone()}</th><td>{num(*v)} {unit}</td></tr> })
+                        .collect_view()}
+                </tbody>
+                </table>
+            </div>
             {move || {
                 hover
                     .get()
@@ -204,9 +238,21 @@ pub fn TrendLine(
 #[component]
 pub fn Bars(data: Vec<(&'static str, f64)>, #[prop(optional)] unit: &'static str, #[prop(optional)] color: Option<&'static str>, label: &'static str) -> impl IntoView {
     let hover = RwSignal::new(None::<usize>);
+    Effect::new(move |_| {
+        let off = super::browser::on_escape(move || hover.set(None));
+        super::browser::cleanup(off);
+    });
     let max = data.iter().map(|d| d.1).fold(f64::MIN, f64::max) * 1.12;
     let color = color.unwrap_or(C_A);
+    let rows = data.clone();
     view! {
+        // the same numbers as text, for screen readers (WCAG 1.1.1); the tooltip needs a mouse
+        <div class="sr-only">
+            <table>
+                <caption>{label}</caption>
+                <tbody>{rows.into_iter().map(|(l, v)| view! { <tr><th scope="row">{l}</th><td>{num(v)} {unit}</td></tr> }).collect_view()}</tbody>
+            </table>
+        </div>
         <div class="flex h-40 items-end gap-[2px]" role="img" aria-label=label>
             {data
                 .into_iter()
@@ -214,7 +260,7 @@ pub fn Bars(data: Vec<(&'static str, f64)>, #[prop(optional)] unit: &'static str
                 .map(|(i, (l, v))| {
                     view! {
                         <div
-                            class="relative flex h-full flex-1 flex-col items-center justify-end"
+                            class="relative flex h-full min-w-0 flex-1 flex-col items-center justify-end"
                             on:mouseenter=move |_| hover.set(Some(i))
                             on:mouseleave=move |_| hover.set(None)
                         >
@@ -229,7 +275,7 @@ pub fn Bars(data: Vec<(&'static str, f64)>, #[prop(optional)] unit: &'static str
                                 style:background=color
                                 style:opacity=move || if hover.get().is_none_or(|h| h == i) { "1" } else { "0.4" }
                             ></div>
-                            <div class="mt-1.5 w-full truncate text-center text-[10px] text-faint">{l}</div>
+                            <div class="mt-1.5 w-full break-words text-center text-[10px] leading-tight text-faint">{l}</div>
                         </div>
                     }
                 })

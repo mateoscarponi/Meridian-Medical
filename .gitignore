@@ -11,3 +11,6 @@
 
 # offline tools build on their own
 tools/*/target
+
+# accessibility checker (dev only, scripts/check-a11y)
+node_modules/

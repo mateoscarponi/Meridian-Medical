@@ -231,6 +231,7 @@ pub fn MessagesPage() -> impl IntoView {
                             }
                         />
                         <textarea
+                            aria-label="Reply draft"
                             prop:value=move || drafts.with(|d| d.get(&sel.get()).cloned().unwrap_or_default())
                             on:input=move |ev| {
                                 let v = event_target_value(&ev);

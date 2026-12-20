@@ -169,6 +169,7 @@ pub fn ScribePage() -> impl IntoView {
                         }
                     />
                     <textarea
+                        aria-label="Visit transcript"
                         prop:value=move || transcript.get()
                         on:input=move |ev| transcript.set(event_target_value(&ev))
                         class="scroll-thin min-h-[420px] w-full flex-1 resize-none bg-cream/40 p-5 font-mono text-[12.5px] leading-relaxed text-ink outline-none"
@@ -239,6 +240,7 @@ pub fn ScribePage() -> impl IntoView {
                         }
                     >
                         <textarea
+                            aria-label="SOAP note draft"
                             prop:value=move || note.get()
                             on:input=move |ev| note.set(event_target_value(&ev))
                             class="scroll-thin min-h-[420px] w-full flex-1 resize-none p-5 font-mono text-[12.5px] leading-relaxed text-ink outline-none"

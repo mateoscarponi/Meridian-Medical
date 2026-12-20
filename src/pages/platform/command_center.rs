@@ -83,7 +83,7 @@ pub fn CommandCenter() -> impl IntoView {
                         </div>
                         <button on:click=move |_| tour.set(false) class="text-[12px] font-semibold text-muted hover:text-ink">"Hide"</button>
                     </div>
-                    <ol class="scroll-thin flex gap-2 overflow-x-auto px-5 pb-4 pt-3">
+                    <ol class="scroll-thin flex gap-2 overflow-x-auto px-5 pb-4 pt-3" tabindex="0" aria-label="Guided tour steps">
                         {TOUR
                             .iter()
                             .enumerate()
@@ -142,7 +142,7 @@ pub fn CommandCenter() -> impl IntoView {
                                                     <span class="font-semibold text-ink">{s.now}</span>
                                                     <span class="text-muted">"→ " {s.target}</span>
                                                 </div>
-                                                <Progress value=s.pct tone=ProgressTone::Sage/>
+                                                <Progress value=s.pct tone=ProgressTone::Sage label=format!("{}: progress to target", s.goal)/>
                                             </div>
                                         </a>
                                     </li>

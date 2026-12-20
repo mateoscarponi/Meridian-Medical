@@ -204,7 +204,7 @@ pub fn DocumentsPage() -> impl IntoView {
                                             </div>
                                             <div class="min-w-0 flex-1">
                                                 <div class="flex items-center justify-between gap-2">
-                                                    <span class="truncate text-[13px] font-semibold text-ink">
+                                                    <span class="min-w-0 break-words text-[13px] font-semibold text-ink">
                                                         {move || if s() == St::Done { x.kind } else { "Unclassified document" }}
                                                     </span>
                                                     {move || match s() {
@@ -213,7 +213,7 @@ pub fn DocumentsPage() -> impl IntoView {
                                                         St::Done => view! { <Badge tone=Tone::Sage>"Routed"</Badge> }.into_any(),
                                                     }}
                                                 </div>
-                                                <div class="truncate text-[12px] text-muted">{x.from}</div>
+                                                <div class="break-words text-[12px] text-muted">{x.from}</div>
                                                 <div class="text-[11px] text-faint">{x.source} " · " {x.pages} " pg · " {x.received}</div>
                                             </div>
                                         </button>

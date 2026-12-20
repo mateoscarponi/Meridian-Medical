@@ -408,7 +408,7 @@ pub fn CompliancePage() -> impl IntoView {
                     subtitle="Every vendor in the PHI path, with review dates"
                     icon=|| view! { <Icon name="FileSignature" class="size-4"/> }
                 />
-                <div class="overflow-x-auto">
+                <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Business Associate Agreement register">
                     <table class="w-full min-w-[720px] text-[13px]">
                         <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                             <tr>
@@ -445,6 +445,7 @@ pub fn CompliancePage() -> impl IntoView {
                 <Card class="flex flex-col">
                     <CardHeader title="Input text (contains PHI)" subtitle="Synthetic example; edit freely" icon=|| view! { <Icon name="ScrollText" class="size-4"/> }/>
                     <textarea
+                        aria-label="Input text (contains PHI)"
                         prop:value=move || text.get()
                         on:input=move |ev| text.set(event_target_value(&ev))
                         class="scroll-thin min-h-[200px] w-full flex-1 resize-none p-5 text-[13.5px] leading-relaxed text-ink outline-none"
@@ -512,7 +513,7 @@ pub fn CompliancePage() -> impl IntoView {
             <div class="mt-6 grid gap-6 xl:grid-cols-[1fr_1.2fr]">
                 <Card class="overflow-hidden">
                     <CardHeader title="Role-based access" subtitle="Minimum necessary, enforced in the API layer" icon=|| view! { <Icon name="KeyRound" class="size-4"/> }/>
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Role-based access">
                         <table class="w-full min-w-[520px] text-[12.5px]">
                             <thead class="bg-cream text-[11px] uppercase tracking-wide text-faint">
                                 <tr>
@@ -555,7 +556,7 @@ pub fn CompliancePage() -> impl IntoView {
                         subtitle="Who touched what, when, and the outcome; payloads are never logged"
                         icon=|| view! { <Icon name="Lock" class="size-4"/> }
                     />
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Audit trail">
                         <table class="w-full min-w-[620px] text-[12px]">
                             <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                                 <tr>

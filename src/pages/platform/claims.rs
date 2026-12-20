@@ -142,7 +142,7 @@ pub fn ClaimsPage() -> impl IntoView {
                             }
                         }
                     />
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Pre-submission batch">
                         <table class="w-full min-w-[620px] text-[13px]">
                             <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                                 <tr>
@@ -161,6 +161,7 @@ pub fn ClaimsPage() -> impl IntoView {
                                         .map(|(c, findings, risk)| {
                                             let id = c.id.clone();
                                             let id2 = id.clone();
+                                            let id3 = id.clone();
                                             let codes = c.lines.iter().map(line_code).collect::<Vec<_>>().join(", ");
                                             view! {
                                                 <tr
@@ -168,7 +169,14 @@ pub fn ClaimsPage() -> impl IntoView {
                                                     class=move || cx(&["cursor-pointer transition", if sel.get() == id2 { "bg-sky-2" } else { "hover:bg-cream" }])
                                                 >
                                                     <td class="px-5 py-3">
-                                                        <div class="font-semibold text-ink">{c.patient.clone()}</div>
+                                                        // the row reacts to a click; this button gives the same action to the keyboard (WCAG 2.1.1)
+                                                        <button
+                                                            type="button"
+                                                            class="text-left font-semibold text-ink"
+                                                            aria-pressed=move || (sel.get() == id3).to_string()
+                                                        >
+                                                            {c.patient.clone()}
+                                                        </button>
                                                         <div class="font-mono text-[11px] text-faint">{c.id.clone()} " · DOS " {c.dos.clone()}</div>
                                                     </td>
                                                     <td class="px-2 py-3">

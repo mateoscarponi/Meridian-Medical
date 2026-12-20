@@ -137,7 +137,7 @@ pub fn EligibilityPage() -> impl IntoView {
                         }
                     }
                 />
-                <div class="overflow-x-auto">
+                <div class="overflow-x-auto" role="region" tabindex="0" aria-label="Tomorrow's schedule">
                     <table class="w-full min-w-[860px] text-[13px]">
                         <thead class="bg-cream text-left text-[11px] uppercase tracking-wide text-faint">
                             <tr>

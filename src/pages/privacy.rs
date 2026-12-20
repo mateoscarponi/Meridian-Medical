@@ -29,7 +29,7 @@ pub fn PrivacyPage() -> impl IntoView {
     view! {
         <Title text=page_title("Privacy & HIPAA")/>
         <SiteHeader/>
-        <main>
+        <main id="main" tabindex="-1" class="outline-none">
             <section class="relative overflow-hidden border-b border-line">
                 <div class="grain pointer-events-none absolute inset-0"></div>
                 <div class="relative mx-auto max-w-4xl px-4 py-16 sm:px-6">
