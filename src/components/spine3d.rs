@@ -1,21 +1,23 @@
 #![cfg_attr(not(feature = "hydrate"), allow(dead_code))]
-//! A procedurally modeled human spine (7 cervical, 12 thoracic, 5 lumbar vertebrae + sacrum),
-//! rotating slowly in real time — rendered with raw WebGL2 from Rust/WebAssembly.
+//! The hero's anatomical 3D spine (C1 to the coccyx, with the intervertebral discs), lying
+//! horizontally and rolling slowly about its long axis — rendered with raw WebGL2 from Rust/WebAssembly.
 //!
-//! This replaces react-three-fiber + three.js. Geometry builders (lathe, torus, cylinder, capsule,
-//! sphere), the centripetal Catmull-Rom spine curve, scene transforms, lighting
-//! (ambient + hemisphere + 2 directional + point) and the MeshStandardMaterial shading
-//! (GGX specular, Lambert diffuse, ACES filmic tone mapping, sRGB output) are reproduced from
-//! three.js so the model looks the same.
+//! The geometry is precomputed: `public/spine/spine.bin`, baked offline by `tools/spine-bake` from a
+//! signed-distance-field spine model (sculpted vertebrae per region, sacrum and coccyx, discs), with
+//! ambient occlusion and curvature baked per vertex. The file is compressed with the meshoptimizer
+//! codec and decoded here in Rust (`meshopt-pure`), then drawn in a single draw call.
 //!
-//! Optimization: the scene below the animated groups never changes, so all ~200 meshes are baked
-//! once into two vertex buffers (bone + disc). Each frame is 2 draw calls instead of ~200.
+//! Shading (a port of the source model's materials, without its post-processing): physically based
+//! GGX specular + Lambert diffuse, a key / fill / rim light rig plus a soft studio environment, the
+//! baked occlusion (crevices, foramina and the canal get less light) and curvature (concave folds a
+//! little darker, convex edges a little lighter), a fine procedural relief and warm/cool mottling of
+//! the bone, soft light through the bone near the shadow line (a cheap stand-in for subsurface
+//! scattering), and Khronos PBR Neutral tone mapping.
 
 use leptos::html::{Canvas, Div};
 use leptos::prelude::*;
-use std::f64::consts::PI;
 
-// ---------------------------------------------------------------- math (column-major, like three)
+// ---------------------------------------------------------------- math (column-major)
 
 type V3 = [f64; 3];
 
@@ -44,14 +46,14 @@ impl M4 {
         m.0[14] = z;
         m
     }
-    fn scale(x: f64, y: f64, z: f64) -> M4 {
+    fn scale(s: f64) -> M4 {
         let mut m = M4::identity();
-        m.0[0] = x;
-        m.0[5] = y;
-        m.0[10] = z;
+        m.0[0] = s;
+        m.0[5] = s;
+        m.0[10] = s;
         m
     }
-    /// three.js `makeRotationFromEuler` with the default 'XYZ' order.
+    /// Rotation from Euler angles in 'XYZ' order (three.js `makeRotationFromEuler`).
     fn euler(x: f64, y: f64, z: f64) -> M4 {
         let (a, b) = (x.cos(), x.sin());
         let (c, d) = (y.cos(), y.sin());
@@ -69,24 +71,7 @@ impl M4 {
         t[10] = a * c;
         M4(t)
     }
-    fn quat(q: [f64; 4]) -> M4 {
-        let [x, y, z, w] = q;
-        let (x2, y2, z2) = (x + x, y + y, z + z);
-        let (xx, xy, xz) = (x * x2, x * y2, x * z2);
-        let (yy, yz, zz) = (y * y2, y * z2, z * z2);
-        let (wx, wy, wz) = (w * x2, w * y2, w * z2);
-        let mut t = M4::identity().0;
-        t[0] = 1. - (yy + zz);
-        t[1] = xy + wz;
-        t[2] = xz - wy;
-        t[4] = xy - wz;
-        t[5] = 1. - (xx + zz);
-        t[6] = yz + wx;
-        t[8] = xz + wy;
-        t[9] = yz - wx;
-        t[10] = 1. - (xx + yy);
-        M4(t)
-    }
+    #[cfg(test)]
     fn point(&self, p: V3) -> V3 {
         let m = &self.0;
         [
@@ -95,26 +80,9 @@ impl M4 {
             m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
         ]
     }
-    /// Normal matrix (inverse-transpose of the upper 3×3), applied and normalized.
-    fn normal(&self, n: V3) -> V3 {
+    fn dir(&self, p: V3) -> V3 {
         let m = &self.0;
-        let (a, b, c) = (m[0], m[4], m[8]);
-        let (d, e, f) = (m[1], m[5], m[9]);
-        let (g, h, i) = (m[2], m[6], m[10]);
-        // cofactor matrix == det * inverse-transpose; the scale cancels on normalize
-        let co = [
-            [e * i - f * h, -(d * i - f * g), d * h - e * g],
-            [-(b * i - c * h), a * i - c * g, -(a * h - b * g)],
-            [b * f - c * e, -(a * f - c * d), a * e - b * d],
-        ];
-        let det = a * co[0][0] + b * co[0][1] + c * co[0][2];
-        let s = if det < 0.0 { -1.0 } else { 1.0 };
-        let r = [
-            s * (co[0][0] * n[0] + co[1][0] * n[1] + co[2][0] * n[2]),
-            s * (co[0][1] * n[0] + co[1][1] * n[1] + co[2][1] * n[2]),
-            s * (co[0][2] * n[0] + co[1][2] * n[1] + co[2][2] * n[2]),
-        ];
-        norm(r)
+        norm([m[0] * p[0] + m[4] * p[1] + m[8] * p[2], m[1] * p[0] + m[5] * p[1] + m[9] * p[2], m[2] * p[0] + m[6] * p[1] + m[10] * p[2]])
     }
     fn to_f32(self) -> [f32; 16] {
         self.0.map(|x| x as f32)
@@ -124,20 +92,14 @@ impl M4 {
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn add(a: V3, b: V3) -> V3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-fn len(a: V3) -> f64 {
-    dot(a, a).sqrt()
-}
 fn norm(a: V3) -> V3 {
-    let l = len(a);
+    let l = dot(a, a).sqrt();
     if l == 0.0 {
         a
     } else {
@@ -145,536 +107,206 @@ fn norm(a: V3) -> V3 {
     }
 }
 
-/// `Quaternion.setFromUnitVectors(from, to)`
-fn quat_from_units(from: V3, to: V3) -> [f64; 4] {
-    let r = dot(from, to) + 1.0;
-    let q = if r < f64::EPSILON {
-        if from[0].abs() > from[2].abs() {
-            [-from[1], from[0], 0.0, 0.0]
-        } else {
-            [0.0, -from[2], from[1], 0.0]
-        }
-    } else {
-        let c = cross(from, to);
-        [c[0], c[1], c[2], r]
+fn look_at(eye: V3, target: V3, up: V3) -> M4 {
+    let z = norm(sub(eye, target));
+    let x = norm(cross(up, z));
+    let y = cross(z, x);
+    let mut m = M4::identity().0;
+    m[0] = x[0];
+    m[4] = x[1];
+    m[8] = x[2];
+    m[1] = y[0];
+    m[5] = y[1];
+    m[9] = y[2];
+    m[2] = z[0];
+    m[6] = z[1];
+    m[10] = z[2];
+    m[12] = -dot(x, eye);
+    m[13] = -dot(y, eye);
+    m[14] = -dot(z, eye);
+    M4(m)
+}
+
+fn perspective(fov_deg: f64, aspect: f64, near: f64, far: f64) -> M4 {
+    let f = 1.0 / (fov_deg.to_radians() / 2.0).tan();
+    let mut m = [0.0; 16];
+    m[0] = f / aspect;
+    m[5] = f;
+    m[10] = -(far + near) / (far - near);
+    m[11] = -1.0;
+    m[14] = -2.0 * far * near / (far - near);
+    M4(m)
+}
+
+/// sRGB hex color -> linear working space, times `intensity`.
+fn lin(hex: u32, intensity: f64) -> [f32; 3] {
+    let c = |v: u32| {
+        let s = v as f64 / 255.0;
+        let l = if s < 0.04045 { s * 0.0773993808 } else { (s * 0.9478672986 + 0.0521327014).powf(2.4) };
+        (l * intensity) as f32
     };
-    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-    q.map(|v| v / l)
+    [c((hex >> 16) & 255), c((hex >> 8) & 255), c(hex & 255)]
 }
 
-// ---------------------------------------------------------------- curve (three.js CatmullRomCurve3, centripetal)
+// ---------------------------------------------------------------- the baked model
 
-struct Curve {
-    pts: Vec<V3>,
-    lengths: Vec<f64>,
-}
-
-fn cubic(x0: f64, x1: f64, x2: f64, x3: f64, dt0: f64, dt1: f64, dt2: f64, t: f64) -> f64 {
-    let mut t1 = (x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1;
-    let mut t2 = (x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2;
-    t1 *= dt1;
-    t2 *= dt1;
-    let (c0, c1) = (x1, t1);
-    let c2 = -3.0 * x1 + 3.0 * x2 - 2.0 * t1 - t2;
-    let c3 = 2.0 * x1 - 2.0 * x2 + t1 + t2;
-    c0 + c1 * t + c2 * t * t + c3 * t * t * t
-}
-
-impl Curve {
-    fn new(pts: Vec<V3>) -> Self {
-        let mut c = Curve { pts, lengths: vec![] };
-        let divisions = 200;
-        let mut last = c.point(0.0);
-        let mut sum = 0.0;
-        c.lengths.push(0.0);
-        for p in 1..=divisions {
-            let cur = c.point(p as f64 / divisions as f64);
-            sum += len(sub(cur, last));
-            c.lengths.push(sum);
-            last = cur;
-        }
-        c
-    }
-    fn length(&self) -> f64 {
-        *self.lengths.last().unwrap_or(&0.0)
-    }
-    fn point(&self, t: f64) -> V3 {
-        let p = &self.pts;
-        let l = p.len();
-        let pp = (l - 1) as f64 * t;
-        let mut int = pp.floor() as usize;
-        let mut weight = pp - int as f64;
-        if weight == 0.0 && int == l - 1 {
-            int = l - 2;
-            weight = 1.0;
-        }
-        let p0 = if int > 0 { p[int - 1] } else { add(sub(p[0], p[1]), p[0]) };
-        let p1 = p[int];
-        let p2 = p[int + 1];
-        let p3 = if int + 2 < l { p[int + 2] } else { add(sub(p[l - 1], p[l - 2]), p[l - 1]) };
-        let d2 = |a: V3, b: V3| dot(sub(a, b), sub(a, b));
-        let mut dt0 = d2(p0, p1).powf(0.25);
-        let mut dt1 = d2(p1, p2).powf(0.25);
-        let mut dt2 = d2(p2, p3).powf(0.25);
-        if dt1 < 1e-4 {
-            dt1 = 1.0;
-        }
-        if dt0 < 1e-4 {
-            dt0 = dt1;
-        }
-        if dt2 < 1e-4 {
-            dt2 = dt1;
-        }
-        [0, 1, 2].map(|k| cubic(p0[k], p1[k], p2[k], p3[k], dt0, dt1, dt2, weight))
-    }
-    fn u_to_t(&self, u: f64) -> f64 {
-        let a = &self.lengths;
-        let il = a.len();
-        let target = u * a[il - 1];
-        let (mut low, mut high): (i64, i64) = (0, il as i64 - 1);
-        while low <= high {
-            let i = low + (high - low) / 2;
-            let cmp = a[i as usize] - target;
-            if cmp < 0.0 {
-                low = i + 1;
-            } else if cmp > 0.0 {
-                high = i - 1;
-            } else {
-                high = i;
-                break;
-            }
-        }
-        let i = high.max(0) as usize;
-        if a[i] == target {
-            return i as f64 / (il - 1) as f64;
-        }
-        let before = a[i];
-        let after = a[(i + 1).min(il - 1)];
-        let seg = after - before;
-        let frac = if seg == 0.0 { 0.0 } else { (target - before) / seg };
-        (i as f64 + frac) / (il - 1) as f64
-    }
-    fn point_at(&self, u: f64) -> V3 {
-        self.point(self.u_to_t(u))
-    }
-    fn tangent_at(&self, u: f64) -> V3 {
-        let t = self.u_to_t(u);
-        let delta = 0.0001;
-        let t1 = (t - delta).max(0.0);
-        let t2 = (t + delta).min(1.0);
-        norm(sub(self.point(t2), self.point(t1)))
-    }
-}
-
-// ---------------------------------------------------------------- geometry (three.js builders)
-
-#[derive(Default)]
-struct Geo {
-    pos: Vec<V3>,
-    nor: Vec<V3>,
+/// The decoded model: every bone and disc in one vertex buffer (16 bytes per vertex, see
+/// tools/spine-bake) and one index buffer.
+struct Model {
+    lo: [f32; 3],
+    hi: [f32; 3],
+    verts: Vec<u8>,
     idx: Vec<u32>,
 }
 
-fn lathe(points: &[[f64; 2]], segments: usize) -> Geo {
-    let n = points.len();
-    let mut init_normals: Vec<V3> = Vec::with_capacity(n);
-    let mut prev = [0.0; 3];
-    for j in 0..n {
-        if j == n - 1 {
-            init_normals.push(prev);
-        } else {
-            let dx = points[j + 1][0] - points[j][0];
-            let dy = points[j + 1][1] - points[j][1];
-            let normal = [dy, -dx, 0.0];
-            if j == 0 {
-                prev = normal;
-                init_normals.push(norm(normal));
-            } else {
-                init_normals.push(norm(add(normal, prev)));
-                prev = normal;
-            }
-        }
-    }
-    let mut g = Geo::default();
-    for i in 0..=segments {
-        let phi = i as f64 / segments as f64 * 2.0 * PI;
-        let (s, c) = (phi.sin(), phi.cos());
-        for j in 0..n {
-            g.pos.push([points[j][0] * s, points[j][1], points[j][0] * c]);
-            let nn = init_normals[j];
-            g.nor.push([nn[0] * s, nn[1], nn[0] * c]);
-        }
-    }
-    for i in 0..segments {
-        for j in 0..n - 1 {
-            let base = (j + i * n) as u32;
-            let (a, b, c, d) = (base, base + n as u32, base + n as u32 + 1, base + 1);
-            g.idx.extend([a, b, d, c, d, b]);
-        }
-    }
-    g
+fn u32_at(b: &[u8], o: usize) -> Result<u32, String> {
+    b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).ok_or_else(|| "truncated".to_string())
 }
 
-fn torus(radius: f64, tube: f64, radial: usize, tubular: usize, arc: f64) -> Geo {
-    let mut g = Geo::default();
-    for j in 0..=radial {
-        for i in 0..=tubular {
-            let u = i as f64 / tubular as f64 * arc;
-            let v = j as f64 / radial as f64 * PI * 2.0;
-            let p = [(radius + tube * v.cos()) * u.cos(), (radius + tube * v.cos()) * u.sin(), tube * v.sin()];
-            let center = [radius * u.cos(), radius * u.sin(), 0.0];
-            g.pos.push(p);
-            g.nor.push(norm(sub(p, center)));
-        }
+/// Parses and decodes `spine.bin` (format documented in tools/spine-bake/src/main.rs).
+#[cfg(feature = "hydrate")]
+fn decode_model(b: &[u8]) -> Result<Model, String> {
+    use meshoptimizer as mo;
+    if b.get(0..4) != Some(b"MSPN") || u32_at(b, 4)? != 1 {
+        return Err("not a spine model".into());
     }
-    let t = tubular as u32 + 1;
-    for j in 1..=radial as u32 {
-        for i in 1..=tubular as u32 {
-            let a = t * j + i - 1;
-            let b = t * (j - 1) + i - 1;
-            let c = t * (j - 1) + i;
-            let d = t * j + i;
-            g.idx.extend([a, b, d, b, c, d]);
-        }
+    let parts = u32_at(b, 8)? as usize;
+    let f = |i: usize| u32_at(b, 12 + i * 4).map(f32::from_bits);
+    let lo = [f(0)?, f(1)?, f(2)?];
+    let hi = [f(3)?, f(4)?, f(5)?];
+    let head = 36;
+    let mut blob = head + parts * 24;
+    let mut verts: Vec<u8> = Vec::new();
+    let mut idx: Vec<u32> = Vec::new();
+    for p in 0..parts {
+        let h = head + p * 24;
+        let (vc, ic, vb, ib) = (u32_at(b, h + 4)? as usize, u32_at(b, h + 8)? as usize, u32_at(b, h + 12)? as usize, u32_at(b, h + 16)? as usize);
+        let vsrc = b.get(blob..blob + vb).ok_or("truncated")?;
+        let isrc = b.get(blob + vb..blob + vb + ib).ok_or("truncated")?;
+        blob += vb + ib;
+        let base = (verts.len() / 16) as u32;
+        let start = verts.len();
+        verts.resize(start + vc * 16, 0);
+        mo::decode_vertex_buffer(&mut verts[start..], vc, 16, vsrc, vb).map_err(|e| format!("{e:?}"))?;
+        let mut part = vec![0u32; ic];
+        mo::decode_index_buffer(&mut part, ic, isrc, ib).map_err(|e| format!("{e:?}"))?;
+        idx.extend(part.into_iter().map(|i| i + base));
     }
-    g
+    Ok(Model { lo, hi, verts, idx })
 }
 
-fn cylinder(r_top: f64, r_bottom: f64, height: f64, radial: usize) -> Geo {
-    let mut g = Geo::default();
-    let half = height / 2.0;
-    let slope = (r_bottom - r_top) / height;
-    let mut grid = vec![];
-    for y in 0..=1 {
-        let v = y as f64;
-        let radius = v * (r_bottom - r_top) + r_top;
-        let mut row = vec![];
-        for x in 0..=radial {
-            let theta = x as f64 / radial as f64 * 2.0 * PI;
-            let (s, c) = (theta.sin(), theta.cos());
-            row.push(g.pos.len() as u32);
-            g.pos.push([radius * s, -v * height + half, radius * c]);
-            g.nor.push(norm([s, slope, c]));
-        }
-        grid.push(row);
-    }
-    for x in 0..radial {
-        let (a, b, c, d) = (grid[0][x], grid[1][x], grid[1][x + 1], grid[0][x + 1]);
-        if r_top > 0.0 {
-            g.idx.extend([a, b, d]);
-        }
-        if r_bottom > 0.0 {
-            g.idx.extend([b, c, d]);
-        }
-    }
-    for top in [true, false] {
-        let radius = if top { r_top } else { r_bottom };
-        let sign = if top { 1.0 } else { -1.0 };
-        let center_start = g.pos.len() as u32;
-        for _ in 1..=radial {
-            g.pos.push([0.0, half * sign, 0.0]);
-            g.nor.push([0.0, sign, 0.0]);
-        }
-        let center_end = g.pos.len() as u32;
-        for x in 0..=radial {
-            let theta = x as f64 / radial as f64 * 2.0 * PI;
-            g.pos.push([radius * theta.sin(), half * sign, radius * theta.cos()]);
-            g.nor.push([0.0, sign, 0.0]);
-        }
-        for x in 0..radial as u32 {
-            let (c, i) = (center_start + x, center_end + x);
-            if top {
-                g.idx.extend([i, i + 1, c]);
-            } else {
-                g.idx.extend([i + 1, i, c]);
-            }
-        }
-    }
-    g
+/// Where the model sits in the scene: the source is in millimetres, y up (C1 at the top), the front of
+/// the body +z. In the hero it lies horizontally: the neck on the left, the sacrum on the right, the
+/// back facing up; about 9.4 scene units long, centred on the origin.
+fn placement(lo: [f32; 3], hi: [f32; 3]) -> M4 {
+    let c: V3 = [0, 1, 2].map(|k| (lo[k] as f64 + hi[k] as f64) / 2.0);
+    let length = (hi[1] - lo[1]) as f64;
+    // model (x, y, z) -> scene (z, -x, -y): world X = -y, world Y = -z, world Z = x
+    let orient = M4([0., 0., 1., 0., -1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 0., 1.]);
+    M4::scale(9.4 / length).mul(&orient).mul(&M4::translate(-c[0], -c[1], -c[2]))
 }
 
-fn sphere(radius: f64, width_seg: usize, height_seg: usize) -> Geo {
-    let mut g = Geo::default();
-    let mut grid = vec![];
-    for iy in 0..=height_seg {
-        let v = iy as f64 / height_seg as f64;
-        let mut row = vec![];
-        for ix in 0..=width_seg {
-            let u = ix as f64 / width_seg as f64;
-            let p = [
-                -radius * (u * 2.0 * PI).cos() * (v * PI).sin(),
-                radius * (v * PI).cos(),
-                radius * (u * 2.0 * PI).sin() * (v * PI).sin(),
-            ];
-            row.push(g.pos.len() as u32);
-            g.pos.push(p);
-            g.nor.push(norm(p));
-        }
-        grid.push(row);
-    }
-    for iy in 0..height_seg {
-        for ix in 0..width_seg {
-            let (a, b, c, d) = (grid[iy][ix + 1], grid[iy][ix], grid[iy + 1][ix], grid[iy + 1][ix + 1]);
-            if iy != 0 {
-                g.idx.extend([a, b, d]);
-            }
-            if iy != height_seg - 1 {
-                g.idx.extend([b, c, d]);
-            }
-        }
-    }
-    g
-}
-
-/// Capsule along Y: a cylinder of `length` capped by hemispheres of `radius` (three.js CapsuleGeometry).
-fn capsule(radius: f64, length: f64, cap_seg: usize, radial: usize) -> Geo {
-    // Profile rings from the bottom pole to the top pole: (ring radius, y, normal y-component, normal radial factor)
-    let mut rings: Vec<(f64, f64, f64, f64)> = vec![];
-    for k in 0..=cap_seg {
-        let phi = -PI / 2.0 + (k as f64 / cap_seg as f64) * (PI / 2.0);
-        rings.push((radius * phi.cos(), -length / 2.0 + radius * phi.sin(), phi.sin(), phi.cos()));
-    }
-    for k in 0..=cap_seg {
-        let phi = (k as f64 / cap_seg as f64) * (PI / 2.0);
-        rings.push((radius * phi.cos(), length / 2.0 + radius * phi.sin(), phi.sin(), phi.cos()));
-    }
-    let n = rings.len();
-    let mut g = Geo::default();
-    for i in 0..=radial {
-        let theta = i as f64 / radial as f64 * 2.0 * PI;
-        let (s, c) = (theta.sin(), theta.cos());
-        for &(rr, y, ny, nr) in &rings {
-            g.pos.push([rr * s, y, rr * c]);
-            g.nor.push(norm([nr * s, ny, nr * c]));
-        }
-    }
-    for i in 0..radial {
-        for j in 0..n - 1 {
-            let base = (j + i * n) as u32;
-            let (a, b, c, d) = (base, base + n as u32, base + n as u32 + 1, base + 1);
-            g.idx.extend([a, b, d, c, d, b]);
-        }
-    }
-    g
-}
-
-fn body_geometry(r: f64, h: f64) -> Geo {
-    // Waisted cylinder with rounded rims, revolved around Y.
-    let half = h / 2.0;
-    let steps = 10;
-    let mut pts = vec![[0.0, -half]];
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let y = -half + t * h;
-        let waist = 1.0 - 0.12 * (PI * t).sin();
-        let rim = (PI * t.min(1.0 - t) * 2.2 + 0.35).sin().min(1.0);
-        pts.push([r * waist * (0.86 + 0.14 * rim), y]);
-    }
-    pts.push([0.0, half]);
-    lathe(&pts, 28)
-}
-
-// ---------------------------------------------------------------- scene
-
-struct Level {
-    u: f64,
-    r: f64,
-    h: f64,
-    spine: f64,
-    tilt: f64,
-    trans: f64,
-}
-
-fn spine_curve() -> Curve {
-    // Sagittal S-curve, cervical on the left, sacrum on the right; +y points posterior.
-    Curve::new(vec![
-        [-5.1, 0.15, 0.0],
-        [-4.1, -0.12, 0.0],
-        [-2.6, 0.22, 0.0],
-        [-0.6, 0.48, 0.0],
-        [1.4, 0.32, 0.0],
-        [2.9, -0.08, 0.0],
-        [4.1, -0.12, 0.0],
-        [4.9, 0.25, 0.0],
-    ])
-}
-
-fn build_levels(curve: &Curve) -> Vec<Level> {
-    let count = 24;
-    let raw: Vec<(f64, f64, f64, f64, f64)> = (0..count)
-        .map(|i| {
-            let k = i as f64 / (count - 1) as f64;
-            let region = if i < 7 { 'c' } else if i < 19 { 't' } else { 'l' };
-            let spine = match region {
-                'c' => 0.22 + k * 0.5,
-                't' => 0.5,
-                _ => 0.4,
-            };
-            let tilt = match region {
-                'c' => 0.2,
-                't' => 0.8,
-                _ => 0.35,
-            };
-            let trans = match region {
-                'c' => 0.16,
-                't' => 0.26,
-                _ => 0.36,
-            };
-            (0.2 + k * 0.2, 0.2 + k * 0.17, spine, tilt, trans)
-        })
-        .collect();
-    // Space levels along the curve by their own size (+ a disc gap), so larger lumbar levels get more room.
-    let l = curve.length();
-    let steps: Vec<f64> = raw.iter().map(|v| v.1 * 1.32).collect();
-    let total: f64 = steps.iter().sum();
-    let scale = 0.84 * l / total;
-    let mut acc = 0.03 * l;
-    raw.iter()
-        .zip(steps.iter())
-        .map(|(v, s)| {
-            let center = acc + s * scale / 2.0;
-            acc += s * scale;
-            Level { u: center / l, r: v.0, h: v.1, spine: v.2, tilt: v.3, trans: v.4 }
-        })
-        .collect()
-}
-
-#[derive(Default)]
-struct Mesh {
-    data: Vec<f32>, // interleaved position (3) + normal (3)
-    idx: Vec<u32>,
-}
-
-impl Mesh {
-    fn add(&mut self, g: &Geo, m: &M4) {
-        let base = (self.data.len() / 6) as u32;
-        for (p, n) in g.pos.iter().zip(g.nor.iter()) {
-            let wp = m.point(*p);
-            let wn = m.normal(*n);
-            self.data.extend([wp[0] as f32, wp[1] as f32, wp[2] as f32, wn[0] as f32, wn[1] as f32, wn[2] as f32]);
-        }
-        self.idx.extend(g.idx.iter().map(|i| i + base));
-    }
-}
-
-/// Bakes the static part of the scene (everything inside the `position=[0,-0.25,0]` group).
-fn build_scene() -> (Mesh, Mesh) {
-    let curve = spine_curve();
-    let levels = build_levels(&curve);
-    let x_axis = [1.0, 0.0, 0.0];
-    let frame = |u: f64| {
-        let p = curve.point_at(u);
-        let q = quat_from_units(x_axis, curve.tangent_at(u));
-        M4::translate(p[0], p[1], p[2]).mul(&M4::quat(q))
-    };
-    let offset = M4::translate(0.0, -0.25, 0.0);
-    let mut bone = Mesh::default();
-    let mut disc = Mesh::default();
-
-    let placed: Vec<(M4, V3)> = levels.iter().map(|lv| (offset.mul(&frame(lv.u)), curve.point_at(lv.u))).collect();
-
-    for (lv, (g, _)) in levels.iter().zip(placed.iter()) {
-        let (r, h) = (lv.r, lv.h);
-        let ring_r = r * 0.72;
-        let tube = r * 0.2;
-        let canal_y = r + ring_r * 0.75;
-        // Body: lathe axis rotated from Y to X (along the spine)
-        bone.add(&body_geometry(r, h), &g.mul(&M4::euler(0.0, 0.0, PI / 2.0)));
-        // Neural arch around the spinal canal
-        bone.add(&torus(ring_r, tube, 10, 20, PI), &g.mul(&M4::translate(0.0, canal_y, 0.0)).mul(&M4::euler(0.0, PI / 2.0, 0.0)));
-        // Pedicles joining arch to body
-        for s in [-1.0, 1.0] {
-            bone.add(&cylinder(tube, tube * 1.1, r * 0.8, 10), &g.mul(&M4::translate(0.0, r * 0.9, s * ring_r)));
-        }
-        // Spinous process, tilted toward the sacrum
-        let sp = g.mul(&M4::translate(0.0, canal_y + ring_r, 0.0)).mul(&M4::euler(0.0, 0.0, -lv.tilt)).mul(&M4::translate(0.0, lv.spine / 2.0, 0.0));
-        bone.add(&capsule(tube * 0.95, lv.spine, 6, 10), &sp);
-        // Transverse processes
-        for s in [-1.0, 1.0] {
-            let tp = g
-                .mul(&M4::translate(0.0, canal_y * 0.85, s * ring_r))
-                .mul(&M4::euler(s * (PI / 2.0 - 0.25), 0.0, 0.0))
-                .mul(&M4::translate(0.0, lv.trans / 2.0, 0.0));
-            bone.add(&capsule(tube * 0.75, lv.trans, 6, 10), &tp);
-        }
-    }
-
-    // Intervertebral discs
-    for i in 0..levels.len() - 1 {
-        let (a, b) = (&levels[i], &levels[i + 1]);
-        let u = (a.u + b.u) / 2.0;
-        let r = (a.r + b.r) / 2.0;
-        let gap = len(sub(placed[i].1, placed[i + 1].1)) - (a.h + b.h) / 2.0;
-        let l = (gap * 0.92).max(0.03);
-        disc.add(&cylinder(r * 0.95, r * 0.95, l, 24), &offset.mul(&frame(u)).mul(&M4::euler(0.0, 0.0, PI / 2.0)));
-    }
-
-    // Sacrum: five fused, tapering segments, then a short coccyx
-    let last = levels.last().expect("levels");
-    let start = last.u + 0.025;
-    let segs = 8;
-    for i in 0..segs {
-        let u = (start + i as f64 * (0.985 - start) / (segs - 1) as f64).min(0.995);
-        let g = offset.mul(&frame(u));
-        let sacral = i < 5;
-        let r = if sacral { 0.4 - i as f64 * 0.055 } else { 0.11 - (i as f64 - 5.0) * 0.025 };
-        let l = if sacral { 0.34 } else { 0.12 };
-        let wide = if sacral { 1.55 - i as f64 * 0.08 } else { 1.0 };
-        bone.add(&cylinder(r, r * 1.04, l, 20), &g.mul(&M4::euler(0.0, 0.0, PI / 2.0)).mul(&M4::scale(1.0, 1.0, wide)));
-        if i < 4 {
-            bone.add(&sphere(r * 0.38, 12, 10), &g.mul(&M4::translate(0.0, r * 0.95, 0.0)).mul(&M4::scale(1.0, 0.6, 1.0)));
-        }
-    }
-    (bone, disc)
-}
-
-// ---------------------------------------------------------------- shading (three.js MeshStandardMaterial)
+// ---------------------------------------------------------------- shading
 
 const VERT: &str = r#"#version 300 es
 precision highp float;
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-uniform mat4 modelViewMatrix;
-uniform mat4 projectionMatrix;
-out vec3 vViewPosition;
+layout(location = 0) in vec4 aPos;   // u16 quantized over the model bounds
+layout(location = 1) in vec2 aOct;   // octahedral unit normal
+layout(location = 2) in vec4 aBake;  // ambient occlusion, curvature, disc flag
+uniform mat4 uModelView;
+uniform mat4 uProj;
+uniform vec3 uLo;
+uniform vec3 uHi;
+out vec3 vView;
 out vec3 vNormal;
+out vec3 vObj;
+out vec3 vBake;
+vec3 octDecode(vec2 e) {
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    float t = max(-n.z, 0.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
+}
 void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    vViewPosition = -mvPosition.xyz;
-    vNormal = mat3(modelViewMatrix) * normal; // rigid transform: normal matrix == rotation
-    gl_Position = projectionMatrix * mvPosition;
+    vec3 p = mix(uLo, uHi, aPos.xyz);
+    vObj = p;
+    vec4 mv = uModelView * vec4(p, 1.0);
+    vView = -mv.xyz;
+    vNormal = mat3(uModelView) * octDecode(aOct); // rotation and uniform scale: normalized per fragment
+    vBake = aBake.xyz;
+    gl_Position = uProj * mv;
 }
 "#;
 
 const FRAG: &str = r#"#version 300 es
 precision highp float;
-in vec3 vViewPosition;
+in vec3 vView;
 in vec3 vNormal;
-uniform vec3 diffuse;
-uniform float roughness;
-uniform float metalness;
-uniform vec3 ambientLightColor;
-uniform vec3 hemiSky;
-uniform vec3 hemiGround;
-uniform vec3 hemiDir;
-uniform vec3 dirColor[2];
-uniform vec3 dirDir[2];
-uniform vec3 pointColor;
-uniform vec3 pointPos;
+in vec3 vObj;
+in vec3 vBake;
+uniform vec3 uBone;
+uniform vec3 uDisc;
+uniform vec3 uSSSColor;
+uniform vec3 uLightDir[3];
+uniform vec3 uLightColor[3];
+uniform vec3 uAmbient;
+uniform vec3 uUp;          // world up, in view space
+uniform float uEnv;        // environment intensity
+uniform float uExposure;
 out vec4 fragColor;
+#define PI 3.141592653589793
 #define RECIPROCAL_PI 0.3183098861837907
-#define EPSILON 1e-6
 float pow2(float x) { return x * x; }
-vec3 BRDF_Lambert(vec3 c) { return RECIPROCAL_PI * c; }
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+
+// value noise and fractal noise: the bone's fine relief and mottling
+float hash(vec3 p) {
+    p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) {
+    float a = 0.5, s = 0.0;
+    for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.07 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
+    return s;
+}
+// each octave fades out before its features get smaller than a few pixels, so it never turns into grain
+float relief(vec3 p, float fw) {
+    float a = 0.5, s = 0.0, f = 1.0;
+    for (int i = 0; i < 3; i++) {
+        s += a * (noise(p * f + vec3(float(i) * 3.7)) - 0.5) * (1.0 - smoothstep(0.1, 0.22, fw * f));
+        f *= 2.1;
+        a *= 0.45;
+    }
+    return s;
+}
+// bump on the shading normal from a height's screen-space slope (Mikkelsen 2010)
+vec3 bump(vec3 surfPos, vec3 surfNorm, float height) {
+    vec3 sx = dFdx(surfPos), sy = dFdy(surfPos);
+    vec2 dh = vec2(dFdx(height), dFdy(height));
+    vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
+    float det = dot(sx, r1);
+    vec3 grad = sign(det) * (dh.x * r1 + dh.y * r2);
+    return normalize(abs(det) * surfNorm - grad);
+}
+
 vec3 F_Schlick(vec3 f0, float f90, float dotVH) {
     float fresnel = exp2((-5.55473 * dotVH - 6.98316) * dotVH);
     return f0 * (1.0 - fresnel) + (f90 * fresnel);
 }
-float V_GGX_SmithCorrelated(float alpha, float dotNL, float dotNV) {
+float V_GGX(float alpha, float dotNL, float dotNV) {
     float a2 = pow2(alpha);
     float gv = dotNL * sqrt(a2 + (1.0 - a2) * pow2(dotNV));
     float gl = dotNV * sqrt(a2 + (1.0 - a2) * pow2(dotNL));
-    return 0.5 / max(gv + gl, EPSILON);
+    return 0.5 / max(gv + gl, 1e-6);
 }
 float D_GGX(float alpha, float dotNH) {
     float a2 = pow2(alpha);
@@ -684,75 +316,107 @@ float D_GGX(float alpha, float dotNH) {
 vec3 BRDF_GGX(vec3 L, vec3 V, vec3 N, vec3 f0, float f90, float rough) {
     float alpha = pow2(rough);
     vec3 H = normalize(L + V);
-    float dotNL = clamp(dot(N, L), 0.0, 1.0);
-    float dotNV = clamp(dot(N, V), 0.0, 1.0);
-    float dotNH = clamp(dot(N, H), 0.0, 1.0);
-    float dotVH = clamp(dot(V, H), 0.0, 1.0);
-    vec3 F = F_Schlick(f0, f90, dotVH);
-    return F * (V_GGX_SmithCorrelated(alpha, dotNL, dotNV) * D_GGX(alpha, dotNH));
+    float dotNL = sat(dot(N, L));
+    float dotNV = sat(dot(N, V));
+    float dotNH = sat(dot(N, H));
+    float dotVH = sat(dot(V, H));
+    return F_Schlick(f0, f90, dotVH) * (V_GGX(alpha, dotNL, dotNV) * D_GGX(alpha, dotNH));
 }
-vec3 RRTAndODTFit(vec3 v) {
-    vec3 a = v * (v + 0.0245786) - 0.000090537;
-    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return a / b;
+// split-sum environment BRDF, analytic fit (Karis 2014)
+vec3 envBRDF(vec3 f0, float f90, float rough, float dotNV) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = rough * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * dotNV)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + f90 * ab.y;
 }
-vec3 ACESFilmicToneMapping(vec3 color) {
-    const mat3 ACESInputMat = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-    const mat3 ACESOutputMat = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-    color *= 1.0 / 0.6;
-    color = ACESInputMat * color;
-    color = RRTAndODTFit(color);
-    color = ACESOutputMat * color;
-    return clamp(color, 0.0, 1.0);
+// a soft studio room: bright above, darker towards the floor
+vec3 studio(vec3 dir, float blur) {
+    float h = dot(dir, uUp);
+    float sky = smoothstep(-0.6, 0.9, h);
+    float panel = mix(pow(sat(h), 6.0) * 1.6, 0.0, blur);
+    return vec3(0.98, 0.97, 0.95) * (0.32 + 0.9 * sky + panel);
 }
-vec3 sRGBTransferOETF(vec3 c) {
+vec3 neutral(vec3 color) {
+    const float start = 0.8 - 0.04;
+    const float desat = 0.15;
+    color *= uExposure;
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < start) return color;
+    float d = 1.0 - start;
+    float newPeak = 1.0 - d * d / (peak + d - start);
+    color *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desat * (peak - newPeak) + 1.0);
+    return mix(color, vec3(newPeak), g);
+}
+vec3 sRGB(vec3 c) {
     return mix(pow(c, vec3(0.41666)) * 1.055 - vec3(0.055), c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308))));
 }
+
 void main() {
-    vec3 normal = normalize(vNormal);
-    vec3 diffuseColor = diffuse * (1.0 - metalness);
-    vec3 dxy = max(abs(dFdx(normal)), abs(dFdy(normal)));
-    float geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-    float rough = min(max(roughness, 0.0525) + geometryRoughness, 1.0);
-    vec3 specularColor = mix(vec3(0.04), diffuse, metalness);
-    vec3 V = normalize(vViewPosition);
-    vec3 geometryPosition = -vViewPosition;
+    bool disc = vBake.z > 0.5;
+    float ao0 = vBake.x;
+    float curv = vBake.y;
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+    vec3 V = normalize(vView);
 
-    vec3 directDiffuse = vec3(0.0);
-    vec3 directSpecular = vec3(0.0);
-    for (int i = 0; i < 2; i++) {
-        vec3 L = dirDir[i];
-        vec3 irradiance = clamp(dot(normal, L), 0.0, 1.0) * dirColor[i];
-        directSpecular += irradiance * BRDF_GGX(L, V, normal, specularColor, 1.0, rough);
-        directDiffuse += irradiance * BRDF_Lambert(diffuseColor);
+    vec3 base;
+    float rough, f90;
+    vec3 f0;
+    if (disc) {
+        base = uDisc;
+        rough = 0.36;
+        f0 = vec3(0.023);
+        f90 = 1.0;
+    } else {
+        base = uBone;
+        // warm/cool mottling, in the bone's own coordinates (mm) so it never slides as it turns
+        float m = fbm(vObj * 0.04);
+        base *= mix(vec3(1.0), mix(vec3(0.93, 0.9, 0.84), vec3(1.04, 1.02, 1.0), m), 0.6);
+        // fine relief, only where it is big enough on screen to read as a surface
+        float fw = length(fwidth(vObj)) / 1.2;
+        N = bump(-vView, N, relief(vObj / 1.2, fw) * 0.35 * 0.0021);
+        rough = 0.62;
+        f0 = vec3(0.02);
+        f90 = 0.5;
     }
-    {
-        vec3 lVector = pointPos - geometryPosition;
-        vec3 L = normalize(lVector);
-        float d = length(lVector);
-        vec3 color = pointColor * (1.0 / max(pow(d, 2.0), 0.01));
-        vec3 irradiance = clamp(dot(normal, L), 0.0, 1.0) * color;
-        directSpecular += irradiance * BRDF_GGX(L, V, normal, specularColor, 1.0, rough);
-        directDiffuse += irradiance * BRDF_Lambert(diffuseColor);
-    }
-    float hemiWeight = 0.5 * dot(normal, hemiDir) + 0.5;
-    vec3 irradiance = ambientLightColor + mix(hemiGround, hemiSky, hemiWeight);
-    vec3 indirectDiffuse = irradiance * BRDF_Lambert(diffuseColor);
+    // the baked curvature: concave folds a little darker, convex edges a little lighter
+    base *= clamp(1.0 + (curv - 0.5) * 0.9, 0.55, 1.3);
+    // the baked occlusion, a little more in concave folds
+    float ao = ao0 * (1.0 - sat((0.5 - curv) * 2.0) * 0.25);
 
-    vec3 outgoing = directDiffuse + indirectDiffuse + directSpecular;
-    fragColor = vec4(sRGBTransferOETF(ACESFilmicToneMapping(outgoing)), 1.0);
+    vec3 dxy = max(abs(dFdx(N)), abs(dFdy(N)));
+    rough = min(max(rough, 0.0525) + max(max(dxy.x, dxy.y), dxy.z), 1.0);
+
+    vec3 dDiff = vec3(0.0), dSpec = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+        vec3 L = uLightDir[i];
+        float nl = dot(N, L);
+        vec3 irr = sat(nl) * uLightColor[i];
+        dSpec += irr * BRDF_GGX(L, V, N, f0, f90, rough);
+        if (disc) dSpec += irr * BRDF_GGX(L, V, N, vec3(0.04), 1.0, 0.3) * 0.4; // clear coat
+        dDiff += irr * RECIPROCAL_PI * base;
+        // light that enters near the shadow line and comes out tinted; a little through thin edges
+        float wrapped = sat((nl + 0.6) / 1.6);
+        float sss = max(wrapped - sat(nl), 0.0) * 0.9;
+        float back = pow(sat(dot(V, -L)), 4.0) * 0.35;
+        dDiff += uLightColor[i] * uSSSColor * (sss + back) * (disc ? 0.45 : 0.16) * base;
+    }
+    float dotNV = sat(dot(N, V));
+    vec3 iDiff = (uAmbient * RECIPROCAL_PI + uEnv * studio(N, 1.0)) * base;
+    vec3 R = reflect(-V, N);
+    vec3 iSpec = uEnv * studio(R, rough) * envBRDF(f0, f90, rough, dotNV);
+    if (disc) iSpec += uEnv * studio(R, 0.3) * envBRDF(vec3(0.04), 1.0, 0.3, dotNV) * 0.4;
+
+    vec3 outgoing = dDiff * mix(1.0, ao, 0.4) + dSpec * mix(1.0, ao, 0.6) + (iDiff + iSpec) * ao;
+    fragColor = vec4(sRGB(neutral(outgoing)), 1.0);
 }
 "#;
-
-/// sRGB hex color -> linear working space (three.js ColorManagement), times `intensity`.
-fn lin(hex: u32, intensity: f64) -> [f32; 3] {
-    let c = |v: u32| {
-        let s = v as f64 / 255.0;
-        let l = if s < 0.04045 { s * 0.0773993808 } else { (s * 0.9478672986 + 0.0521327014).powf(2.4) };
-        (l * intensity) as f32
-    };
-    [c((hex >> 16) & 255), c((hex >> 8) & 255), c(hex & 255)]
-}
 
 // ---------------------------------------------------------------- WebGL renderer (browser only)
 
@@ -765,13 +429,11 @@ mod gl {
     pub struct Renderer {
         gl: GL,
         program: WebGlProgram,
-        meshes: Vec<(WebGlVertexArrayObject, i32, [f32; 3], f32, f32)>,
+        mesh: Option<(WebGlVertexArrayObject, i32, M4)>,
         u_mv: Option<WebGlUniformLocation>,
         u_proj: Option<WebGlUniformLocation>,
-        u_diffuse: Option<WebGlUniformLocation>,
-        u_rough: Option<WebGlUniformLocation>,
-        u_metal: Option<WebGlUniformLocation>,
         view: M4,
+        max_dpr: f64,
     }
 
     fn shader(gl: &GL, kind: u32, src: &str) -> Option<web_sys::WebGlShader> {
@@ -783,45 +445,6 @@ mod gl {
             return None;
         }
         Some(s)
-    }
-
-    fn look_at(eye: V3, target: V3, up: V3) -> M4 {
-        let z = norm(sub(eye, target));
-        let x = norm(cross(up, z));
-        let y = cross(z, x);
-        // inverse of the camera's world matrix (rotation transposed, translated)
-        let mut m = M4::identity().0;
-        m[0] = x[0];
-        m[4] = x[1];
-        m[8] = x[2];
-        m[1] = y[0];
-        m[5] = y[1];
-        m[9] = y[2];
-        m[2] = z[0];
-        m[6] = z[1];
-        m[10] = z[2];
-        m[12] = -dot(x, eye);
-        m[13] = -dot(y, eye);
-        m[14] = -dot(z, eye);
-        M4(m)
-    }
-
-    fn perspective(fov_deg: f64, aspect: f64, near: f64, far: f64) -> M4 {
-        let top = near * (fov_deg.to_radians() / 2.0).tan();
-        let height = 2.0 * top;
-        let width = aspect * height;
-        let left = -0.5 * width;
-        let right = left + width;
-        let bottom = top - height;
-        let mut m = [0.0; 16];
-        m[0] = 2.0 * near / (right - left);
-        m[5] = 2.0 * near / (top - bottom);
-        m[8] = (right + left) / (right - left);
-        m[9] = (top + bottom) / (top - bottom);
-        m[10] = -(far + near) / (far - near);
-        m[11] = -1.0;
-        m[14] = -2.0 * far * near / (far - near);
-        M4(m)
     }
 
     impl Renderer {
@@ -843,47 +466,31 @@ mod gl {
             }
             gl.use_program(Some(&program));
 
-            let (bone, disc) = build_scene();
-            let mut meshes = vec![];
-            // BONE "#efe6d6" roughness .5 metalness .02 · DISC "#9fbfd6" roughness .35 metalness .05
-            for (mesh, color, rough, metal) in [(&bone, 0xefe6d6, 0.5f32, 0.02f32), (&disc, 0x9fbfd6, 0.35, 0.05)] {
-                let vao = gl.create_vertex_array()?;
-                gl.bind_vertex_array(Some(&vao));
-                let vb = gl.create_buffer()?;
-                gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vb));
-                gl.buffer_data_with_array_buffer_view(GL::ARRAY_BUFFER, &js_sys::Float32Array::from(mesh.data.as_slice()), GL::STATIC_DRAW);
-                gl.enable_vertex_attrib_array(0);
-                gl.vertex_attrib_pointer_with_i32(0, 3, GL::FLOAT, false, 24, 0);
-                gl.enable_vertex_attrib_array(1);
-                gl.vertex_attrib_pointer_with_i32(1, 3, GL::FLOAT, false, 24, 12);
-                let ib = gl.create_buffer()?;
-                gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ib));
-                gl.buffer_data_with_array_buffer_view(GL::ELEMENT_ARRAY_BUFFER, &js_sys::Uint32Array::from(mesh.idx.as_slice()), GL::STATIC_DRAW);
-                meshes.push((vao, mesh.idx.len() as i32, lin(color, 1.0), rough, metal));
-            }
-            gl.bind_vertex_array(None);
-
-            // Camera: position [0, 0.45, 8.3] looking at the origin (react-three-fiber default).
             let view = look_at([0.0, 0.45, 8.3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
             let u = |n: &str| gl.get_uniform_location(&program, n);
-            let v3 = |loc: Option<WebGlUniformLocation>, v: [f32; 3]| gl.uniform3fv_with_f32_array(loc.as_ref(), &v);
-            let dir = |p: V3| {
-                // light.position - target.position, transformDirection(viewMatrix)
-                let m = &view.0;
-                let d = norm([m[0] * p[0] + m[4] * p[1] + m[8] * p[2], m[1] * p[0] + m[5] * p[1] + m[9] * p[2], m[2] * p[0] + m[6] * p[1] + m[10] * p[2]]);
+            let v3 = |n: &str, v: [f32; 3]| gl.uniform3fv_with_f32_array(u(n).as_ref(), &v);
+            let vdir = |p: V3| {
+                let d = view.dir(p);
                 [d[0] as f32, d[1] as f32, d[2] as f32]
             };
-            v3(u("ambientLightColor"), lin(0xfff3e2, 0.55));
-            v3(u("hemiSky"), lin(0xfff6e8, 0.45));
-            v3(u("hemiGround"), lin(0x1f5c8f, 0.45));
-            v3(u("hemiDir"), dir([0.0, 1.0, 0.0]));
-            let dc: Vec<f32> = [lin(0xfff1dc, 1.6), lin(0x8fbde0, 0.9)].concat();
-            let dd: Vec<f32> = [dir([-4.0, 6.0, 6.0]), dir([5.0, -2.0, -6.0])].concat();
-            gl.uniform3fv_with_f32_array(u("dirColor[0]").as_ref(), &dc);
-            gl.uniform3fv_with_f32_array(u("dirDir[0]").as_ref(), &dd);
-            v3(u("pointColor"), lin(0xffe2b8, 0.6));
-            let pp = view.point([0.0, 3.0, 4.0]);
-            v3(u("pointPos"), [pp[0] as f32, pp[1] as f32, pp[2] as f32]);
+            v3("uBone", lin(0xe6dfd0, 1.0));
+            v3("uDisc", lin(0xc9d9e0, 1.0));
+            v3("uSSSColor", lin(0xe2bb9b, 1.0));
+            // key (warm, above and in front), fill (soft, the other side), rim (from behind)
+            let (az, el) = (48f64.to_radians(), 50f64.to_radians());
+            let dirs: Vec<f32> = [
+                vdir([az.sin() * el.cos(), el.sin(), az.cos() * el.cos()]),
+                vdir([-az.sin() * 0.9, 0.15, 0.7]),
+                vdir([-az.sin() * 0.6 - 0.3, 0.55, -1.0]),
+            ]
+            .concat();
+            let cols: Vec<f32> = [lin(0xfff8f0, 3.0), lin(0xe3ebe8, 0.5), lin(0xffffff, 1.9)].concat();
+            gl.uniform3fv_with_f32_array(u("uLightDir[0]").as_ref(), &dirs);
+            gl.uniform3fv_with_f32_array(u("uLightColor[0]").as_ref(), &cols);
+            v3("uAmbient", lin(0xf3ede2, 0.16));
+            v3("uUp", vdir([0.0, 1.0, 0.0]));
+            gl.uniform1f(u("uEnv").as_ref(), 0.28);
+            gl.uniform1f(u("uExposure").as_ref(), 0.98);
 
             gl.enable(GL::DEPTH_TEST);
             gl.depth_func(GL::LEQUAL);
@@ -892,23 +499,49 @@ mod gl {
             gl.front_face(GL::CCW);
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
 
-            Some(Renderer {
-                u_mv: u("modelViewMatrix"),
-                u_proj: u("projectionMatrix"),
-                u_diffuse: u("diffuse"),
-                u_rough: u("roughness"),
-                u_metal: u("metalness"),
-                gl,
-                program,
-                meshes,
-                view,
-            })
+            // phones: 1.5 device pixels per CSS pixel; elsewhere up to 2
+            let coarse = super::super::browser::window().match_media("(pointer: coarse)").ok().flatten().map(|m| m.matches()).unwrap_or(false);
+            Some(Renderer { u_mv: u("uModelView"), u_proj: u("uProj"), gl, program, mesh: None, view, max_dpr: if coarse { 1.5 } else { 2.0 } })
         }
 
-        /// Draws one frame. `roll` and `float_y` are the two animated values from the original useFrame.
-        pub fn draw(&self, canvas: &web_sys::HtmlCanvasElement, roll: f64, float_y: f64) {
+        pub fn upload(&mut self, m: &Model) -> Option<()> {
             let gl = &self.gl;
-            let dpr = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).clamp(1.0, 2.0);
+            gl.use_program(Some(&self.program));
+            gl.uniform3fv_with_f32_array(gl.get_uniform_location(&self.program, "uLo").as_ref(), &m.lo);
+            gl.uniform3fv_with_f32_array(gl.get_uniform_location(&self.program, "uHi").as_ref(), &m.hi);
+            let vao = gl.create_vertex_array()?;
+            gl.bind_vertex_array(Some(&vao));
+            let vb = gl.create_buffer()?;
+            gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vb));
+            gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, &m.verts, GL::STATIC_DRAW);
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_with_i32(0, 4, GL::UNSIGNED_SHORT, true, 16, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_with_i32(1, 2, GL::SHORT, true, 16, 8);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_with_i32(2, 4, GL::UNSIGNED_BYTE, true, 16, 12);
+            let ib = gl.create_buffer()?;
+            gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ib));
+            gl.buffer_data_with_array_buffer_view(GL::ELEMENT_ARRAY_BUFFER, &js_sys::Uint32Array::from(m.idx.as_slice()), GL::STATIC_DRAW);
+            gl.bind_vertex_array(None);
+            self.mesh = Some((vao, m.idx.len() as i32, placement(m.lo, m.hi)));
+            Some(())
+        }
+
+        /// touch screens: the lighter model
+        pub fn lite(&self) -> bool {
+            self.max_dpr < 2.0
+        }
+
+        pub fn loaded(&self) -> bool {
+            self.mesh.is_some()
+        }
+
+        /// Draws one frame: `roll` turns the spine about its long axis, `float_y` lifts it gently.
+        pub fn draw(&self, canvas: &web_sys::HtmlCanvasElement, roll: f64, float_y: f64) {
+            let Some((vao, count, place)) = &self.mesh else { return };
+            let gl = &self.gl;
+            let dpr = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).clamp(1.0, self.max_dpr);
             let (cw, ch) = (canvas.client_width().max(1) as f64, canvas.client_height().max(1) as f64);
             let (w, h) = ((cw * dpr).round() as u32, (ch * dpr).round() as u32);
             if canvas.width() != w || canvas.height() != h {
@@ -919,27 +552,42 @@ mod gl {
             gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
             gl.use_program(Some(&self.program));
 
-            // float group: rotation [0.18, -0.32, 0.04], position.y animated; roll group: rotation.x animated
-            let world = M4::translate(0.0, float_y, 0.0).mul(&M4::euler(0.18, -0.32, 0.04)).mul(&M4::euler(roll, 0.0, 0.0));
+            // a slight three-quarter tilt, then the roll about the long (x) axis
+            let world = M4::translate(0.0, float_y, 0.0).mul(&M4::euler(0.18, -0.32, 0.04)).mul(&M4::euler(roll, 0.0, 0.0)).mul(place);
             let mv = self.view.mul(&world);
-            let proj = perspective(32.0, cw / ch, 0.1, 1000.0);
+            // narrow screens: pull the camera back so the whole spine fits the width
+            let aspect = cw / ch;
+            let fov = if aspect < 2.05 { (2.0 * ((16f64).to_radians().tan() * 2.05 / aspect).atan()).to_degrees() } else { 32.0 };
+            let proj = perspective(fov, aspect, 0.1, 100.0);
             gl.uniform_matrix4fv_with_f32_array(self.u_mv.as_ref(), false, &mv.to_f32());
             gl.uniform_matrix4fv_with_f32_array(self.u_proj.as_ref(), false, &proj.to_f32());
-            for (vao, count, color, rough, metal) in &self.meshes {
-                gl.uniform3fv_with_f32_array(self.u_diffuse.as_ref(), color);
-                gl.uniform1f(self.u_rough.as_ref(), *rough);
-                gl.uniform1f(self.u_metal.as_ref(), *metal);
-                gl.bind_vertex_array(Some(vao));
-                gl.draw_elements_with_i32(GL::TRIANGLES, *count, GL::UNSIGNED_INT, 0);
-            }
+            gl.bind_vertex_array(Some(vao));
+            gl.draw_elements_with_i32(GL::TRIANGLES, *count, GL::UNSIGNED_INT, 0);
             gl.bind_vertex_array(None);
         }
     }
+
+    /// `fetch(url)` -> bytes.
+    pub async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+        use wasm_bindgen_futures::JsFuture;
+        let res: web_sys::Response =
+            JsFuture::from(super::super::browser::window().fetch_with_str(url)).await.map_err(|e| format!("{e:?}"))?.dyn_into().map_err(|_| "bad response".to_string())?;
+        if !res.ok() {
+            return Err(format!("HTTP {}", res.status()));
+        }
+        let buf = JsFuture::from(res.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+        Ok(js_sys::Uint8Array::new(&buf).to_vec())
+    }
 }
+
+/// The baked model, served from `public/`: simplified to 0.15 mm, and to 0.35 mm for touch screens
+/// (phones draw the spine about 330 px long, so the lighter mesh looks the same there).
+const MODEL_URL: &str = "/spine/spine.bin?v=1";
+const MODEL_LITE_URL: &str = "/spine/spine-lite.bin?v=1";
 
 // ---------------------------------------------------------------- component
 
-/// The rotating spine. Renders a soft placeholder until WebGL is ready; pauses when off-screen
+/// The rotating spine. Renders a soft placeholder until the model is loaded; pauses when off-screen
 /// and stays still when the user prefers reduced motion.
 #[component]
 pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
@@ -964,24 +612,21 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
             elapsed: f64,
             last: Option<f64>,
         }
-        // rotation={[0.35, 0, 0]} is the roll group's initial value
         let state = Rc::new(RefCell::new(State { roll: 0.35, elapsed: 0.0, last: None }));
-        let renderer = Rc::new(renderer);
+        let renderer = Rc::new(RefCell::new(renderer));
+        let alive = Rc::new(Cell::new(true));
         let draw_now = {
             let (renderer, state, canvas_el) = (renderer.clone(), state.clone(), canvas_el.clone());
             move || {
                 let s = state.borrow();
-                renderer.draw(&canvas_el, s.roll, (s.elapsed * 0.8).sin() * 0.06);
+                renderer.borrow().draw(&canvas_el, s.roll, (s.elapsed * 0.8).sin() * 0.06);
             }
         };
-        draw_now();
-        ready.set(true);
 
-        // Animation loop (requestAnimationFrame), running only while visible.
+        // Animation loop (requestAnimationFrame), running only while visible and once the model is in.
         let running = Rc::new(Cell::new(false));
         let raf: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
-        // Id of the pending animation frame, so it can be cancelled before the closure is dropped
-        // (otherwise the browser would call a freed closure after navigating away).
+        // Id of the pending animation frame, so it can be cancelled before the closure is dropped.
         let raf_id: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
         let request = {
             let (raf, raf_id) = (raf.clone(), raf_id.clone());
@@ -1020,10 +665,11 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
             }
         };
         *raf.borrow_mut() = Some(Closure::<dyn FnMut(f64)>::new(tick));
+        let visible = Rc::new(Cell::new(false));
         let start = {
-            let (running, state, cancel, request) = (running.clone(), state.clone(), cancel.clone(), request.clone());
+            let (running, state, cancel, request, renderer, visible) = (running.clone(), state.clone(), cancel.clone(), request.clone(), renderer.clone(), visible.clone());
             move || {
-                if running.get() || reduced {
+                if running.get() || reduced || !visible.get() || !renderer.borrow().loaded() {
                     return;
                 }
                 running.set(true);
@@ -1032,13 +678,41 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
                 request();
             }
         };
-        let stop = {
-            let running = running.clone();
-            move || running.set(false)
-        };
+
+        // Load and decode the model, then show it.
+        {
+            let (renderer, alive, draw_now, start) = (renderer.clone(), alive.clone(), draw_now.clone(), start.clone());
+            let url = if renderer.borrow().lite() { MODEL_LITE_URL } else { MODEL_URL };
+            leptos::task::spawn_local(async move {
+                let model = match gl::fetch_bytes(url).await.and_then(|b| decode_model(&b)) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        leptos::logging::error!("spine model: {e}");
+                        return;
+                    }
+                };
+                if !alive.get() || renderer.borrow_mut().upload(&model).is_none() {
+                    return;
+                }
+                drop(model);
+                draw_now();
+                ready.set(true);
+                start();
+            });
+        }
 
         let target: web_sys::Element = wrap_el.into();
-        let io = super::browser::observe(&target, 0.05, "0px", move |visible, _| if visible { start() } else { stop() });
+        let io = {
+            let (running, visible, start) = (running.clone(), visible.clone(), start.clone());
+            super::browser::observe(&target, 0.05, "0px", move |v, _| {
+                visible.set(v);
+                if v {
+                    start()
+                } else {
+                    running.set(false)
+                }
+            })
+        };
         // Redraw on resize while paused, so the canvas never shows a stretched frame.
         let off_resize = super::browser::on_window("resize", {
             let (running, draw_now) = (running.clone(), draw_now.clone());
@@ -1049,6 +723,7 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
             }
         });
         super::browser::cleanup(move || {
+            alive.set(false);
             running.set(false);
             io.disconnect();
             off_resize();
@@ -1063,7 +738,7 @@ pub fn Spine3D(#[prop(optional, into)] class: String) -> impl IntoView {
         <div node_ref=wrap class=class aria-label="Rotating 3D model of the human spine" role="img">
             <div style="position:relative;width:100%;height:100%;overflow:hidden">
                 <canvas node_ref=canvas style="display:block;width:100%;height:100%"></canvas>
-                // Soft placeholder while the WebAssembly module and WebGL start (same as the original loading state).
+                // Soft placeholder while the WebAssembly module, WebGL and the model start.
                 <Show when=move || !ready.get()>
                     <div class="absolute inset-0 h-full w-full animate-pulse-soft rounded-3xl bg-gradient-to-r from-transparent via-sky/40 to-transparent"></div>
                 </Show>
@@ -1088,13 +763,29 @@ pub fn HeroSpine() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The baked model's header is sane and its placement fits the hero's scene.
     #[test]
-    fn scene_builds() {
-        let (bone, disc) = build_scene();
-        assert!(bone.idx.len() > 10_000);
-        assert_eq!(disc.idx.len() % 3, 0);
-        assert!(bone.data.iter().all(|v| v.is_finite()));
-        let c = spine_curve();
-        assert!((c.length() - 10.6).abs() < 1.0);
+    fn baked_model_header() {
+        for name in ["spine.bin", "spine-lite.bin"] {
+            check(&std::fs::read(format!("{}/public/spine/{name}", env!("CARGO_MANIFEST_DIR"))).expect(name));
+        }
+    }
+
+    fn check(b: &[u8]) {
+        assert_eq!(&b[0..4], b"MSPN");
+        assert_eq!(u32_at(&b, 4).unwrap(), 1);
+        let parts = u32_at(&b, 8).unwrap() as usize;
+        assert_eq!(parts, 49, "24 vertebrae, sacrum, coccyx and 23 discs");
+        let f = |i: usize| f32::from_bits(u32_at(&b, 12 + i * 4).unwrap());
+        let (lo, hi) = ([f(0), f(1), f(2)], [f(3), f(4), f(5)]);
+        let total: usize = (0..parts).map(|p| (u32_at(&b, 36 + p * 24 + 12).unwrap() + u32_at(&b, 36 + p * 24 + 16).unwrap()) as usize).sum();
+        assert_eq!(36 + parts * 24 + total, b.len());
+        // the long axis ends up horizontal, ~9.4 units, centred
+        let m = placement(lo, hi);
+        let a = m.point([0.0, lo[1] as f64, 0.0]);
+        let z = m.point([0.0, hi[1] as f64, 0.0]);
+        assert!((z[0] - a[0] + 9.4).abs() < 1e-6, "top on the left");
+        assert!(a[1].abs() < 2.0 && z[1].abs() < 2.0);
     }
 }

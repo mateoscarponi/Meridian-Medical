@@ -33,6 +33,8 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlE
 console_error_panic_hook = { version = "0.1", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 send_wrapper = "0.6"
+# decodes the hero spine model (public/spine/spine.bin) in the browser; pure Rust, no SIMD paths
+meshopt-pure = { version = "1.3", default-features = false, optional = true }
 
 leptos_axum = { version = "0.8", optional = true }
 axum = { version = "0.8", optional = true }
@@ -47,7 +49,7 @@ vercel_runtime = { version = "2.4", features = ["axum"], optional = true }
 # The server is the default build (that is what Vercel compiles); the browser bundle is built
 # with `--no-default-features --features hydrate` (see scripts/build.sh).
 default = ["ssr"]
-hydrate = ["leptos/hydrate", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures"]
+hydrate = ["leptos/hydrate", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:meshopt-pure"]
 ssr = ["dep:axum", "dep:tokio", "dep:tower", "dep:tower-http", "dep:leptos_axum", "dep:reqwest", "dep:chrono", "dep:vercel_runtime", "leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
 
 [profile.release]

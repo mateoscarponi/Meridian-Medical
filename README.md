@@ -72,7 +72,7 @@ The quickest way to see the project is the [live demo](https://meridianmedical.v
 ### The practice website
 
 - Specialties, conditions treated, care philosophy, team, four locations, and a visit checklist with accepted insurance.
-- A **rotating 3D model of the spine**, rendered with WebGL2 directly from Rust: procedural geometry and physically based shading, drawn in 2 draw calls per frame. It pauses when off screen and respects reduced-motion settings.
+- A **rotating anatomical 3D spine** (C1 to the coccyx, with the discs), rendered with WebGL2 directly from Rust: geometry baked offline by `tools/spine-bake` (a Rust tool) with ambient occlusion and curvature per vertex, compressed with the meshoptimizer codec and decoded in WASM, physically based shading, one draw call per frame. Touch screens load a lighter mesh. It pauses when off screen and respects reduced-motion settings.
 - **Smart appointment request:** four quick questions route the patient to the right specialty, provider and location, and list what to bring for their type of coverage. Emergency symptoms stop the flow and direct the patient to emergency care.
 - **Secure patient portal:** the only place personal details are entered. It is separated from the marketing site, never cached, and clears itself after 15 minutes of inactivity.
 - **Privacy & HIPAA page** in plain language, with a Notice of Privacy Practices summary and patient rights.

@@ -8,3 +8,6 @@
 # vercel / local tooling
 .vercel
 .claude/
+
+# offline tools build on their own
+tools/*/target
